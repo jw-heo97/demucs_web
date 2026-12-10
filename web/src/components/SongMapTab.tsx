@@ -12,6 +12,7 @@ import { showTime } from "../lib/time";
 import type { Job, MapPayload, MapRange, MapVersion, ScoreData, SongMap } from "../types";
 import { Mixer, type MixerControl } from "./Mixer";
 import { ScorePanel } from "./ScoreView";
+import { ScorePdfButton } from "./ScorePdfButton";
 import { PickedSong, SongPicker } from "./SongPicker";
 import { AiScore } from "./AiScore";
 import { NotationEditor } from "./NotationEditor";
@@ -589,6 +590,7 @@ export function SongMapTab({ jobs, onChanged, pick }: Props) {
             >
               악보로 송 맵 만들기
             </button>
+            <ScorePdfButton jobId={job.id} name={job.folder ?? job.title ?? "악보"} />
             {!(editorOpen && sheetEdit) && (
               <button className={`ghost${editorOpen ? " on" : ""}`} onClick={() => setEditorOpen((v) => !v)}
                 title={sheetEdit ? "이 악보에서 바로 마디를 고칩니다" : "음표 악보 편집 창 열기/닫기"}>
