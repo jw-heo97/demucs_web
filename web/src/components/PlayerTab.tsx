@@ -7,6 +7,7 @@ import type { Bar, Job, ScoreData, ScoreList } from "../types";
 import { AiScore } from "./AiScore";
 import { Mixer, type MixerControl } from "./Mixer";
 import { ScoreSheet, useBarDrag } from "./ScoreView";
+import { ScorePdfButton } from "./ScorePdfButton";
 import { NotationView } from "./NotationView";
 import type { Notation } from "../lib/notation";
 import { PickedSong, SongPicker } from "./SongPicker";
@@ -201,16 +202,21 @@ export function PlayerTab({ jobs, onChanged, pick, onOpenMap, onPickSong }: Prop
         />
       </div>
 
-      {scoreList && scoreList.items.length > 1 && (
+      {hasOriginal && (
         <div className="actions sheet-switch">
-          <span className="meta">악보</span>
-          <select className="score-pick" value={scoreList.active ?? ""} onChange={(e) => void pickScore(e.target.value)}>
-            {scoreList.items.map((it) => (
-              <option key={it.id} value={it.id}>
-                {it.name} ({it.measures}마디)
-              </option>
-            ))}
-          </select>
+          {scoreList && scoreList.items.length > 1 && (
+            <>
+              <span className="meta">악보</span>
+              <select className="score-pick" value={scoreList.active ?? ""} onChange={(e) => void pickScore(e.target.value)}>
+                {scoreList.items.map((it) => (
+                  <option key={it.id} value={it.id}>
+                    {it.name} ({it.measures}마디)
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+          <ScorePdfButton jobId={job.id} name={job.folder ?? job.title ?? "악보"} />
         </div>
       )}
       {notation && !hasOriginal ? (
