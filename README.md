@@ -67,6 +67,23 @@ funnel 로 들어온 기기는 초대 링크(`/join/<코드>`)에서 이름과 �
 > 포트포워딩이나 `WEB_BIND=0.0.0.0` 으로 직접 여는 것은 여전히 금물이다 — Tailscale 헤더가
 > 없어 접근 제한이 전혀 걸리지 않는다.
 
+## 상시 서버 + 집 PC 작업자로 나누기
+
+PC 를 계속 켜 두지 않으려면 웹·보관함은 상시 서버(GPU 없음, 예: Oracle 무료 ARM)에 두고,
+**분리할 때만 집 PC 가 일한다.** YouTube 다운로드도 집 PC 가 한다 (데이터센터 IP 는 YouTube 가 막는다).
+
+```
+폰·노트북 ──▶ 상시 서버 (ROLE=server, torch 없음)  ◀── 작업 가져가기 · 진행 보고 · 결과 올리기 ──  집 PC (ROLE=worker, GPU)
+              웹 · 보관함 · 송 맵 · 믹스다운 · AI 악보                                              다운로드 · 분리 · BPM · 스템 추가
+```
+
+- 서버: `docker compose -f docker-compose.server.yml up -d --build` (`Dockerfile.server`, 약 2GB)
+- 집 PC: `.env` 에 `SERVER_URL`, `WORKER_TOKEN` 을 넣고 `docker compose --profile worker up -d worker`
+- `WORKER_TOKEN` 은 양쪽이 같은 값이어야 한다. 서버는 `/api/worker/*` 를 이 값으로만 연다.
+- 집 PC 가 꺼져 있으면 작업은 **"작업 PC 기다리는 중"** 으로 대기하다가 PC 가 켜지면 처리된다.
+  가져간 뒤 `WORKER_STALL_SEC`(기본 15분) 동안 보고가 없으면 실패로 돌린다.
+- 같은 이름의 곡이 이미 있으면 서버가 `-2` 를 붙이고 파일 이름 접두사도 함께 바꾼다.
+
 ## AI 악보 (드럼 악보 영상 → 악보 PDF + 송 맵)
 
 드럼 커버 영상처럼 **악보 띠가 화면에 나오는 연주 영상**의 주소를 주면, AI 에이전트가 띠를 모아 악보 PDF 를 만들고

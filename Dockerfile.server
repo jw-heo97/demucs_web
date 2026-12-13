@@ -1,0 +1,53 @@
+# 서버(ROLE=server): 웹·보관함·송 맵·믹스다운. torch·CUDA 없이 돌아 ARM(Oracle A1)에서도 된다.
+# 분리(Demucs)·YouTube 다운로드는 작업 PC(ROLE=worker, 원래 Dockerfile)가 가져가서 한다.
+FROM node:22-alpine AS webbuild
+WORKDIR /web
+COPY web/package.json web/package-lock.json* ./
+RUN npm install --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
+
+# 3.11: piper-tts 1.2.0(piper-phonemize)의 ARM 휠이 3.11 까지만 있다
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    NUMBA_CACHE_DIR=/tmp/numba \
+    ROLE=server
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg tini ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY requirements-server.txt .
+RUN pip install -r requirements-server.txt
+
+ARG YTDLP_VERSION=2026.7.4
+RUN pip install "yt-dlp==${YTDLP_VERSION}"
+
+# 구간 안내 음성 (app/tts.py) — 원래 Dockerfile 과 같은 목소리
+ARG PIPER_VOICE=en_US-lessac-medium
+ENV PIPER_MODEL=/opt/piper/${PIPER_VOICE}.onnx
+RUN pip install "piper-tts==1.2.0" && mkdir -p /opt/piper \
+ && python -c "import urllib.request as u; b='https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/${PIPER_VOICE}.onnx'; u.urlretrieve(b, '/opt/piper/${PIPER_VOICE}.onnx'); u.urlretrieve(b + '.json', '/opt/piper/${PIPER_VOICE}.onnx.json')" \
+ && python -c "import wave; from piper.voice import PiperVoice; v=PiperVoice.load('/opt/piper/${PIPER_VOICE}.onnx'); w=wave.open('/tmp/t.wav','wb'); v.synthesize('Chorus', w); w.close(); print('piper ok')" \
+ && rm -f /tmp/t.wav
+
+COPY app/ /app/
+COPY --from=webbuild /web/dist /app/static
+# torch 없이 모든 모듈이 읽히는지 빌드 때 확인한다
+RUN python -c "import main, worker"
+
+RUN useradd -m -u 10001 -s /usr/sbin/nologin appuser \
+ && mkdir -p /data/output /data/work \
+ && chown -R appuser:appuser /app /data /opt/piper
+
+USER appuser
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).status==200 else 1)"
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

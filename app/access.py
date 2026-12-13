@@ -563,6 +563,18 @@ async def middleware(request: Request, call_next):
     method, path = request.method, request.url.path
     device = store.device_for(request.cookies.get(DEVICE_COOKIE, ""))
 
+    # 작업 PC(worker.py): 기기 등록·접속 경로와 상관없이 공유 비밀값 하나로만 연다
+    if path.startswith("/api/worker/"):
+        from config import WORKER_TOKEN
+
+        given = request.headers.get("x-worker-token", "")
+        if not WORKER_TOKEN or not hmac.compare_digest(given.encode(), WORKER_TOKEN.encode()):
+            _log(who, device, f"{method} {path} 403 (작업 PC 비밀값 틀림)")
+            return JSONResponse({"detail": "작업 PC 비밀값이 맞지 않습니다."}, status_code=403)
+        resp = await call_next(request)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
     # 접속 링크: 이름 + 비밀번호로 이 브라우저를 등록한다 (등록 전이라 _denied 보다 먼저)
     if path.startswith(JOIN_PREFIX):
         resp = await _join(request, who, device)

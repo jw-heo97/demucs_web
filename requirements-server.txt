@@ -1,0 +1,11 @@
+# 서버(ROLE=server) 전용 — torch·demucs 없이 웹·보관함·송 맵·믹스다운만 돈다 (Oracle ARM 등).
+# 분리는 작업 PC(ROLE=worker, GPU 이미지)가 한다.
+numpy==2.3.2
+librosa==0.11.0
+soundfile==0.14.0
+numba==0.66.0
+scipy==1.17.1
+fastapi==0.141.1
+uvicorn[standard]==0.52.1
+pymupdf==1.28.2
+pillow==11.0.0

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 import access
@@ -31,7 +31,7 @@ import score_read
 import tts
 import separator
 import tracks as user_tracks
-from config import CORS_ORIGINS, MAX_DURATION_SEC, METRONOME_DEFAULT, OUTPUT_DIR, WORK_DIR
+from config import CORS_ORIGINS, MAX_DURATION_SEC, METRONOME_DEFAULT, MODEL_NAME, OUTPUT_DIR, ROLE, WORK_DIR
 from downloader import DownloadError
 from jobs import FORMATS, MAX_TITLE_LEN, STEMS, store
 from playlists import playlists
@@ -45,8 +45,12 @@ async def lifespan(app: FastAPI):
     WORK_DIR.mkdir(parents=True, exist_ok=True)
 
     # 모델 로딩(수 초)을 첫 요청이 아니라 기동 때 끝내둔다.
-    await asyncio.to_thread(separator.get_loaded_model)
-    print("[startup]", separator.model_info(), flush=True)
+    # 서버(ROLE=server)는 분리를 작업 PC 에 넘기므로 모델(과 torch)이 없다.
+    if ROLE != "server":
+        await asyncio.to_thread(separator.get_loaded_model)
+        print("[startup]", separator.model_info(), flush=True)
+    else:
+        print("[startup] ROLE=server — 분리는 작업 PC 가 한다", flush=True)
     # 이전 결과를 디스크에서 되살린다 (재시작해도 라이브러리가 유지되도록)
     await asyncio.to_thread(store.restore_from_disk)
     store.start()
@@ -206,10 +210,16 @@ def admin_device_delete(did: str):
     return {"ok": True}
 
 
+def _model_info() -> dict:
+    if ROLE == "server":
+        return {"model": MODEL_NAME, "device": "작업 PC", "worker_online": store.worker_online()}
+    return separator.model_info()
+
+
 @app.get("/api/info")
 def api_info():
     return {
-        **separator.model_info(),
+        **_model_info(),
         "formats": list(FORMATS),
         "stems": list(STEMS),
         "max_duration_sec": MAX_DURATION_SEC,
@@ -217,6 +227,63 @@ def api_info():
         "queue": store.queue_depth(),
         "build": _build_id(),
     }
+
+
+# --- 작업 PC (ROLE=server 일 때만. access.middleware 가 WORKER_TOKEN 으로 막는다) ---
+def _need_server() -> None:
+    if ROLE != "server":
+        raise HTTPException(404, "작업 PC 를 받는 서버가 아닙니다 (ROLE=server).")
+
+
+@app.get("/api/worker/next")
+async def worker_next():
+    """작업 PC 가 오래 물고 기다린다(long poll). 일이 없으면 204."""
+    _need_server()
+    spec = await asyncio.to_thread(store.claim, 25.0)
+    if spec is None:
+        return Response(status_code=204)
+    return spec
+
+
+@app.post("/api/worker/progress")
+def worker_progress(body: dict = Body(...)):
+    _need_server()
+    ok = store.report(str(body.get("item") or ""), str(body.get("status") or ""),
+                      str(body.get("stage") or ""), float(body.get("progress") or 0.0),
+                      body.get("error"))
+    return {"ok": ok}
+
+
+@app.get("/api/worker/files/{job_id}/{rel:path}")
+def worker_file(job_id: str, rel: str):
+    """스템 추가 분리용 원본 트랙을 작업 PC 가 받아 간다."""
+    _need_server()
+    job = store.get(job_id)
+    if not job or not job.out_dir:
+        raise HTTPException(404, "작업을 찾을 수 없습니다.")
+    base = job.out_dir.resolve()
+    p = (base / rel).resolve()
+    if base not in p.parents or not p.is_file():
+        raise HTTPException(404, "파일이 없습니다.")
+    return FileResponse(p)
+
+
+@app.post("/api/worker/result")
+async def worker_result(request: Request, item: str):
+    """작업 PC 가 결과 폴더를 tar 로 올린다. 몸통을 디스크로 바로 흘려 쓴다 (수백 MB)."""
+    _need_server()
+    WORK_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = WORK_DIR / f"upload-{os.urandom(6).hex()}.tar"
+    try:
+        with open(tmp, "wb") as f:
+            async for chunk in request.stream():
+                f.write(chunk)
+        try:
+            return await asyncio.to_thread(store.accept_result, item, tmp)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 @app.get("/api/search")

@@ -58,6 +58,46 @@ services:
     # 8GB VRAM 보호를 위해 워커는 1개로 직렬화되어 있다 (jobs.py).
     shm_size: "1gb"
 
+  # 작업 PC 모드: 상시 서버(docker-compose.server.yml, ROLE=server)에서 분리 작업을 받아 이 PC 의 GPU 로
+  # 처리하고 결과를 올린다. 서버로 옮긴 뒤에는 api 를 끄고 이것만 띄운다:
+  #   docker compose stop api
+  #   docker compose --profile worker up -d worker
+  # .env 에 SERVER_URL(서버 주소), WORKER_TOKEN(서버와 같은 값)이 있어야 한다.
+  worker:
+    profiles: ["worker"]
+    image: demucs-web:latest
+    container_name: demucs-worker
+    restart: unless-stopped
+    command: ["python", "worker.py"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    environment:
+      ROLE: worker
+      SERVER_URL: ${SERVER_URL:-}
+      WORKER_TOKEN: ${WORKER_TOKEN:-}
+      # 결과는 잠깐 여기 만들었다가 서버로 올리고 지운다
+      OUTPUT_DIR: /data/work/out
+      WORK_DIR: /data/work
+      DEMUCS_MODEL: ${DEMUCS_MODEL:-htdemucs}
+      DEVICE: ${DEVICE:-auto}
+      SHIFTS: ${SHIFTS:-1}
+      OVERLAP: ${OVERLAP:-0.25}
+      SEGMENT: ${SEGMENT:-}
+      MP3_BITRATE: ${MP3_BITRATE:-320k}
+      WAV_SUBTYPE: ${WAV_SUBTYPE:-PCM_16}
+      MAX_DURATION_SEC: ${MAX_DURATION_SEC:-900}
+      COOKIES_FILE: ${COOKIES_FILE:-}
+      YTDLP_CLIENTS: ${YTDLP_CLIENTS:-,android,tv,web_safari,ios,mweb}
+    volumes:
+      - work:/data/work
+      - ./secrets:/secrets:ro
+    shm_size: "1gb"
+
   # AI 악보: 연주 영상의 악보 띠 → 악보 PDF + 송 맵. Claude Agent SDK, 로그인은 OAuth(구독) — API 키 없음.
   # 포트를 열지 않는다 (api 만 부른다). 인증은 README 'AI 악보' 참고.
   agent:

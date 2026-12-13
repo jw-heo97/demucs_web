@@ -12,7 +12,6 @@ import threading
 from typing import Callable, Optional
 
 import numpy as np
-import torch
 
 from config import DEVICE, MODEL_NAME, OVERLAP, SEGMENT, SHIFTS
 
@@ -20,7 +19,18 @@ _model = None
 _model_lock = threading.Lock()
 
 
+# htdemucs 계열은 모두 44.1kHz. 서버(ROLE=server)는 모델을 올리지 않으므로 이 값을 쓴다
+DEFAULT_SR = 44100
+
+
+def samplerate() -> int:
+    """모델 샘플레이트. 모델이 이미 올라와 있으면 그 값, 아니면 모델을 올리지 않고 기본값."""
+    return int(_model.samplerate) if _model is not None else DEFAULT_SR
+
+
 def resolve_device() -> str:
+    import torch  # torch 는 분리하는 쪽에만 있다 (서버 이미지는 torch 없이 돈다)
+
     if DEVICE == "auto":
         return "cuda" if torch.cuda.is_available() else "cpu"
     return DEVICE
@@ -42,6 +52,8 @@ def get_loaded_model():
 
 
 def model_info() -> dict:
+    import torch
+
     m = get_loaded_model()
     device = resolve_device()
     info = {
@@ -64,6 +76,7 @@ def separate(
 
     입력은 이미 모델 샘플레이트로 디코딩돼 있어야 한다 (audio_io.decode 가 처리).
     """
+    import torch
     from demucs.apply import apply_model
 
     model = get_loaded_model()
