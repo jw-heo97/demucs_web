@@ -76,3 +76,15 @@ TAILSCALE_ALLOW_USERS = {
     u.strip().lower() for u in os.getenv("TAILSCALE_ALLOW_USERS", "").split(",") if u.strip()
 }
 
+
+# --- 서버 / 작업 PC 나누기 ---
+# all    : 한 대에서 다 한다 (기본, 예전과 같음)
+# server : 웹·보관함만. torch 없이 돈다 (Oracle 같은 상시 서버). 분리 작업은 작업 PC 가 가져간다
+# worker : 집 PC(GPU). 서버에서 작업을 받아 YouTube 다운로드·분리·BPM 을 하고 결과를 올린다 (worker.py)
+ROLE = os.getenv("ROLE", "all").strip().lower() or "all"
+# 서버와 작업 PC 가 함께 아는 비밀값. 서버는 /api/worker/* 를 이 값으로만 연다 (비면 작업 PC 를 안 받는다)
+WORKER_TOKEN = os.getenv("WORKER_TOKEN", "").strip()
+# 작업 PC 가 붙을 서버 주소 (worker 만). 예: https://demucs.<tailnet>.ts.net
+SERVER_URL = os.getenv("SERVER_URL", "").strip().rstrip("/")
+# 작업 PC 가 이 시간(초) 동안 진행 보고가 없으면 그 작업을 실패로 돌린다
+WORKER_STALL_SEC = _int("WORKER_STALL_SEC", 900)

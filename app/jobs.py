@@ -37,7 +37,9 @@ from config import (
     MAX_DURATION_SEC,
     MAX_QUEUE,
     OUTPUT_DIR,
+    ROLE,
     WORK_DIR,
+    WORKER_STALL_SEC,
 )
 
 STEMS = ("drums", "bass", "vocals", "other")
@@ -208,6 +210,9 @@ class JobStore:
         self._queue: "queue.Queue[str]" = queue.Queue(maxsize=MAX_QUEUE)
         self._worker: Optional[threading.Thread] = None
         self._stop = threading.Event()
+        # ROLE=server: 작업 PC 가 가져간 작업 {큐 항목: 마지막 보고 시각}, 작업 PC 가 마지막으로 물어본 시각
+        self._claims: dict[str, float] = {}
+        self.worker_seen: float = 0.0
 
     # --- 조회 ---
     def get(self, job_id: str) -> Optional[Job]:
@@ -254,7 +259,14 @@ class JobStore:
         # 다운로드 전에 길이와 라이브 여부를 확인한다. 이 검사가 다운로드 뒤에만 있으면
         # 라이브 방송 URL 하나가 유일한 워커를 방송이 끝날 때까지 붙잡아 뒤의 작업이 전부 멈춘다.
         # (제목 가져오기 버튼이 같은 조회를 하므로 보통 캐시에서 바로 온다)
-        meta = downloader.probe_metadata(video_id)
+        try:
+            meta = downloader.probe_metadata(video_id)
+        except Exception:
+            # 서버(ROLE=server)는 데이터센터 IP 라 YouTube 가 조회를 막을 수 있다. 그때는 작업 PC 가
+            # 받으면서 길이·라이브를 다시 확인하므로 여기서는 넘어간다.
+            if ROLE != "server":
+                raise
+            meta = {}
         if meta.get("live"):
             raise ValueError("라이브 방송은 분리할 수 없습니다. 방송이 끝나 VOD 로 올라온 뒤 다시 시도하세요.")
         duration = float(meta.get("duration") or 0.0)
@@ -271,6 +283,8 @@ class JobStore:
                   title=meta.get("title"), duration=duration,
                   owner=owner, owner_name=owner_name, owner_link=owner_link,
                   score_src=(score_src or "").strip() or None)
+        if ROLE == "server":
+            job.stage = self.waiting_stage()
         with self._lock:
             self._jobs[job.id] = job
         try:
@@ -461,8 +475,214 @@ class JobStore:
         if self._worker and self._worker.is_alive():
             return
         self._stop.clear()
-        self._worker = threading.Thread(target=self._loop, name="demucs-worker", daemon=True)
+        # 서버는 분리를 직접 하지 않는다 — 작업 PC 가 claim() 으로 가져간다. 여기서는 멈춘 작업만 정리
+        target = self._watch_claims if ROLE == "server" else self._loop
+        self._worker = threading.Thread(target=target, name="demucs-worker", daemon=True)
         self._worker.start()
+
+    # --- ROLE=server: 작업 PC 에 일 넘기기 (worker.py 가 /api/worker/* 로 부른다) ---
+    def worker_online(self) -> bool:
+        return time.time() - self.worker_seen < 90
+
+    def waiting_stage(self) -> str:
+        return "작업 PC 기다리는 중" if self.worker_online() else "작업 PC 기다리는 중 (PC 가 꺼져 있음)"
+
+    def claim(self, timeout: float = 25.0) -> Optional[dict]:
+        """대기열에서 하나를 꺼내 작업 PC 에 넘길 내용을 만든다. 없으면 timeout 만큼 기다렸다 None."""
+        self.worker_seen = time.time()
+        end = time.time() + timeout
+        while not self._stop.is_set():
+            try:
+                item = self._queue.get(timeout=max(0.1, min(2.0, end - time.time())))
+            except queue.Empty:
+                self.worker_seen = time.time()
+                if time.time() >= end:
+                    return None
+                continue
+            self._queue.task_done()
+            if not item:
+                continue
+            spec = self._spec_of(item)
+            if spec is None:          # 그사이 지워진 곡
+                continue
+            self._claims[item] = time.time()
+            return spec
+        return None
+
+    def _spec_of(self, item: str) -> Optional[dict]:
+        if item.startswith("stems:"):
+            job = self.get(item[6:])
+            if not job or not job.out_dir or not job.extra:
+                return None
+            d = job.out_dir
+            src = self._resplit_source(d) or []
+            # 이 곡이 들고 있는 형식대로 만든다 (wav 폴더가 있으면 wav, mp3 폴더가 있으면 mp3)
+            has_w, has_m = (d / "wav").is_dir(), (d / "mp3").is_dir()
+            fmt = "both" if has_w and has_m else "wav" if has_w else "mp3" if has_m else job.fmt
+            job.extra["status"] = "running"
+            return {"kind": "stems", "item": item,
+                    "job": {"id": job.id, "url": job.url, "folder": job.folder, "fmt": fmt},
+                    "stems": list(job.extra.get("stems") or []),
+                    "sources": [p.relative_to(d).as_posix() for p in src]}
+        job = self.get(item)
+        if not job:
+            return None
+        job.stage = "작업 PC 가 받음"
+        keys = ("id", "url", "fmt", "target", "save_original", "title_override", "metronome",
+                "minus_mixes", "score_src", "video_id", "title", "duration", "owner", "owner_name",
+                "owner_link", "shared_links", "created_at")
+        return {"kind": "new", "item": item, "job": {k: getattr(job, k) for k in keys}}
+
+    def report(self, item: str, status: str, stage: str = "", progress: float = 0.0,
+               error: Optional[str] = None) -> bool:
+        """작업 PC 의 진행 보고. 모르는 작업이면 False (작업 PC 는 그 작업을 버린다)."""
+        self.worker_seen = time.time()
+        if item not in self._claims:
+            return False
+        self._claims[item] = time.time()
+        stems = item.startswith("stems:")
+        job = self.get(item[6:] if stems else item)
+        if not job:
+            self._claims.pop(item, None)
+            return False
+        progress = max(0.0, min(1.0, float(progress or 0.0)))
+        if stems:
+            ex = job.extra or {}
+            ex["progress"] = progress
+            if status == "error":
+                ex["status"], ex["error"] = "error", (error or "작업 PC 에서 실패")[:300]
+                self._claims.pop(item, None)
+            return True
+        if status == "error":
+            job.status, job.stage = "error", "실패"
+            job.error = (error or "작업 PC 에서 실패")[:500]
+            job.finished_at = time.time()
+            self._claims.pop(item, None)
+            return True
+        if status in ("downloading", "separating", "encoding"):
+            job.status = status
+        if stage:
+            job.stage = stage[:200]
+        job.progress = progress
+        if not job.started_at:
+            job.started_at = time.time()
+        return True
+
+    def accept_result(self, item: str, tar_path: Path) -> dict:
+        """작업 PC 가 올린 결과(tar)를 보관함에 넣는다."""
+        import tarfile
+
+        if item not in self._claims:
+            raise ValueError("넘겨준 적 없는 작업입니다.")
+        stems = item.startswith("stems:")
+        job = self.get(item[6:] if stems else item)
+        if not job:
+            self._claims.pop(item, None)
+            raise ValueError("그사이 지워진 곡입니다.")
+        tmp = WORK_DIR / f"upload-{uuid.uuid4().hex[:8]}"
+        tmp.mkdir(parents=True)
+        try:
+            with tarfile.open(tar_path) as tf:
+                for m in tf.getmembers():
+                    parts = Path(m.name).parts
+                    if m.name.startswith("/") or ".." in parts or not (m.isfile() or m.isdir()):
+                        raise ValueError(f"올바르지 않은 항목: {m.name}")
+                tf.extractall(tmp)
+            tops = [p for p in tmp.iterdir() if p.is_dir()]
+            if len(tops) != 1:
+                raise ValueError("결과 폴더가 하나여야 합니다.")
+            src = tops[0]
+            if stems:
+                self._merge_stems(job, src)
+            else:
+                self._place_new(job, src)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+            self._claims.pop(item, None)
+        return {"ok": True}
+
+    def _merge_stems(self, job: Job, src: Path) -> None:
+        d = job.out_dir
+        if not d:
+            raise ValueError("곡 폴더가 없습니다.")
+        want = set((job.extra or {}).get("stems") or [])
+        for p in src.rglob("*"):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(src)
+            # 새 스템 파일만 받는다 ({폴더}/{wav|mp3}/{폴더}_{스템}.확장자)
+            if len(rel.parts) != 2 or rel.parts[0] not in ("wav", "mp3") \
+                    or p.stem not in {f"{d.name}_{s}" for s in want}:
+                continue
+            dst = d / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(p), dst)
+        job.files = self._scan_files(job, d)
+        if job.extra:
+            job.extra.update(status="done", progress=1.0)
+
+    def _place_new(self, job: Job, src: Path) -> None:
+        old = src.name
+        out = self._allocate_dir(safe_name(old, job.video_id or job.id))
+        try:
+            # 같은 이름이 이미 있어 -2 가 붙었으면 파일 접두사({폴더}_)도 맞춘다
+            for p in sorted(src.rglob("*"), key=lambda x: len(x.parts)):
+                rel = p.relative_to(src)
+                name = p.name
+                if out.name != old and name.startswith(old + "_"):
+                    name = out.name + name[len(old):]
+                dst = out / rel.parent / name
+                if p.is_dir():
+                    dst.mkdir(parents=True, exist_ok=True)
+                else:
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(p), dst)
+            meta = out / META_FILE
+            if meta.exists():
+                data = json.loads(meta.read_text(encoding="utf-8"))
+                data["folder"] = out.name
+                data["id"] = job.id
+                meta.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            new = self._job_from_dir(out)
+            if not new:
+                raise ValueError("결과를 읽지 못했습니다.")
+        except Exception:
+            shutil.rmtree(out, ignore_errors=True)
+            raise
+        # 기다리는 동안 서버에서 바뀌었을 수 있는 것은 서버 값을 쓴다
+        new.id, new.owner, new.owner_name, new.owner_link = job.id, job.owner, job.owner_name, job.owner_link
+        new.shared_links, new.score_src, new.created_at = list(job.shared_links), job.score_src, job.created_at
+        with self._lock:
+            self._jobs[job.id] = new
+        self._save_meta(new)
+        if new.score_src and self.on_done:
+            try:
+                self.on_done(new)
+            except Exception as e:  # noqa: BLE001
+                print(f"[ai] 시작 실패: {e}", flush=True)
+
+    def _watch_claims(self) -> None:
+        """작업 PC 가 가져간 뒤 오래 말이 없으면(꺼짐·죽음) 그 작업을 실패로 돌린다."""
+        while not self._stop.wait(10.0):
+            now = time.time()
+            for item, t in list(self._claims.items()):
+                if now - t < WORKER_STALL_SEC:
+                    continue
+                self._claims.pop(item, None)
+                stems = item.startswith("stems:")
+                job = self.get(item[6:] if stems else item)
+                msg = f"작업 PC 가 {WORKER_STALL_SEC // 60}분 동안 응답이 없어 멈췄습니다. 다시 시도해 주세요."
+                if job and stems and job.extra:
+                    job.extra.update(status="error", error=msg)
+                elif job and job.status not in ("done", "error"):
+                    job.status, job.stage, job.error, job.finished_at = "error", "실패", msg, now
+            # 대기 중인 작업의 안내 문구를 작업 PC 상태에 맞춘다
+            label = self.waiting_stage()
+            with self._lock:
+                for j in self._jobs.values():
+                    if j.status == "queued" and j.stage.startswith("작업 PC 기다리는 중"):
+                        j.stage = label
+            self._cleanup_expired()
 
     def stop(self) -> None:
         self._stop.set()
@@ -569,7 +789,7 @@ class JobStore:
             # 2) 디코딩 ─ 10 ~ 15%
             job.stage = "오디오 디코딩 중"
             job.progress = 0.10
-            sr = separator.get_loaded_model().samplerate
+            sr = separator.samplerate()
             audio = audio_io.decode(src_path, sample_rate=sr)
             job.progress = 0.15
 
@@ -687,7 +907,7 @@ class JobStore:
             src = self._resplit_source(d) if d else None
             if not src:
                 raise ValueError("다시 분리할 원본이 없습니다.")
-            sr = separator.get_loaded_model().samplerate
+            sr = separator.samplerate()
             audio = None
             for p in src:
                 a = audio_io.decode(p, sample_rate=sr)
@@ -990,7 +1210,7 @@ class JobStore:
         if src is None:
             raise ValueError("파형을 만들 오디오가 없습니다.")
 
-        sr = separator.get_loaded_model().samplerate
+        sr = separator.samplerate()
         audio = audio_io.decode(src, sample_rate=sr)
         mono = np.abs(audio.mean(axis=0))
         n = mono.size
@@ -1261,7 +1481,7 @@ class JobStore:
         if not job.beats:
             raise ValueError("구성표에서 박자를 만들지 못했습니다.")
 
-        sr = separator.get_loaded_model().samplerate
+        sr = separator.samplerate()
         n = int(round(job.duration * sr)) if job.duration else 0
         if n <= 0:
             src = self._find_stem(out_dir, "drums") or self._find_stem(out_dir, "vocals")
@@ -1320,7 +1540,7 @@ class JobStore:
         src = self._find_stem(out_dir, "drums") or self._find_stem(out_dir, "original")
         if src is None:
             raise ValueError("드럼 스템이나 원곡 파일이 없어 맞출 수 없습니다.")
-        sr = separator.get_loaded_model().samplerate
+        sr = separator.samplerate()
         audio = audio_io.decode(src, sample_rate=sr)
         duration = job.duration or audio.shape[-1] / sr
         groups = separator.align_map(m, audio, sr, duration)
@@ -1347,7 +1567,7 @@ class JobStore:
             raise ValueError("드럼 스템이 없어 박자를 분석할 수 없습니다. "
                              "(분리 대상을 'drums' 또는 '전체'로 다시 실행해야 합니다)")
 
-        sr = separator.get_loaded_model().samplerate
+        sr = separator.samplerate()
         drums = audio_io.decode(src, sample_rate=sr)
         if not job.duration:
             job.duration = drums.shape[-1] / sr
@@ -1422,7 +1642,7 @@ class JobStore:
         dst = out_dir / "mp3" / f"{base}_click8.mp3"
         if src is None or (dst.exists() and dst.stat().st_mtime + 1 >= src.stat().st_mtime):
             return False
-        sr = separator.get_loaded_model().samplerate
+        sr = separator.samplerate()
         click = audio_io.decode(src, sample_rate=sr)
         if click.ndim == 1:
             click = np.stack([click, click])
@@ -1459,7 +1679,7 @@ class JobStore:
             raise ValueError("트랙을 하나 이상 선택하세요.")
 
         gains = gains or {}
-        sr = separator.get_loaded_model().samplerate
+        sr = separator.samplerate()
         mix = None
         used: list[str] = []
 
