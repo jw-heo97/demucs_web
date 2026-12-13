@@ -219,6 +219,10 @@ def main() -> None:
         if status == 204 or not spec:
             continue
         log("받음", spec["kind"], spec["item"])
+        try:  # 받았다고 바로 알린다 — 서버는 보고가 없으면 전달이 안 된 것으로 보고 되돌린다
+            call("POST", "/api/worker/progress", {"item": spec["item"], "status": "", "stage": "작업 PC 가 받음"}, 15)
+        except Exception as e:  # noqa: BLE001
+            log("받음 보고 실패:", e)
         if spec["kind"] == "video":
             run_video(spec)
         else:

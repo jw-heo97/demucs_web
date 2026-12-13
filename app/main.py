@@ -236,11 +236,14 @@ def _need_server() -> None:
 
 
 @app.get("/api/worker/next")
-async def worker_next():
+async def worker_next(request: Request):
     """작업 PC 가 오래 물고 기다린다(long poll). 일이 없으면 204."""
     _need_server()
     spec = await asyncio.to_thread(store.claim, 25.0)
     if spec is None:
+        return Response(status_code=204)
+    if await request.is_disconnected():   # 그사이 작업 PC 가 끊겼다 (다시 띄움 등)
+        store.requeue(spec["item"])
         return Response(status_code=204)
     return spec
 

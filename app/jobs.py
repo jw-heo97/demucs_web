@@ -212,6 +212,9 @@ class JobStore:
         self._stop = threading.Event()
         # ROLE=server: 작업 PC 가 가져간 작업 {큐 항목: 마지막 보고 시각}, 작업 PC 가 마지막으로 물어본 시각
         self._claims: dict[str, float] = {}
+        # 작업 PC 가 받았다고 한 번이라도 보고한 항목. 넘긴 뒤 보고가 없으면 전달이 안 된 것이다
+        # (작업 PC 를 다시 띄우면 예전 PC 가 걸어 둔 기다리기 요청이 서버에 남아 일을 가로챈다)
+        self._acked: set[str] = set()
         self.worker_seen: float = 0.0
         # AI 악보용 영상 받기 {id: {url, status, error, path, at}} — 서버 IP 는 YouTube 가 막아 작업 PC 가 받는다
         self._fetches: dict[str, dict] = {}
@@ -572,6 +575,7 @@ class JobStore:
         if item not in self._claims:
             return False
         self._claims[item] = time.time()
+        self._acked.add(item)
         if item.startswith("video:"):
             f = self._fetches.get(item[6:])
             if not f:
@@ -731,11 +735,39 @@ class JobStore:
             except Exception as e:  # noqa: BLE001
                 print(f"[ai] 시작 실패: {e}", flush=True)
 
+    def requeue(self, item: str) -> None:
+        """넘겼지만 작업 PC 에 닿지 않은 항목을 대기열로 되돌린다."""
+        self._claims.pop(item, None)
+        self._acked.discard(item)
+        if item.startswith("video:"):
+            f = self._fetches.get(item[6:])
+            if not f:
+                return
+            f.update(status="queued", stage=self.waiting_stage())
+        elif item.startswith("stems:"):
+            job = self.get(item[6:])
+            if not job or not job.extra:
+                return
+            job.extra["status"] = "queued"
+        else:
+            job = self.get(item)
+            if not job or job.status in ("done", "error"):
+                return
+            job.status, job.stage, job.progress = "queued", self.waiting_stage(), 0.0
+        try:
+            self._queue.put_nowait(item)
+        except queue.Full:
+            pass
+        print(f"[worker] 전달 안 됨 → 대기열로 되돌림: {item}", flush=True)
+
     def _watch_claims(self) -> None:
         """작업 PC 가 가져간 뒤 오래 말이 없으면(꺼짐·죽음) 그 작업을 실패로 돌린다."""
         while not self._stop.wait(10.0):
             now = time.time()
             for item, t in list(self._claims.items()):
+                if item not in self._acked and now - t > 60:
+                    self.requeue(item)
+                    continue
                 if now - t < WORKER_STALL_SEC:
                     continue
                 self._claims.pop(item, None)
