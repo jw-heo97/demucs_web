@@ -280,6 +280,9 @@ export const api = {
 
   // --- 악보 ---
   score: (id: string) => get<ScoreData>(`/api/jobs/${id}/score`),
+  /** 이미 분리한 곡에 빠진 스템을 다시 분리해 넣는다 */
+  missingStems: (id: string) => get<{ missing: string[] }>(`/api/jobs/${id}/stems/missing`),
+  addStems: (id: string, stems: string[]) => post<unknown>(`/api/jobs/${id}/stems`, { stems }),
   /** 악보를 목록에 새로 넣고 고른다 (전에 있던 악보는 목록에 남는다) */
   uploadScore: (id: string, pdf: Blob, name?: string) =>
     request<ScoreData>(`/api/jobs/${id}/score${name ? `?name=${encodeURIComponent(name)}` : ""}`, {

@@ -504,6 +504,25 @@ def get_peaks(job_id: str, stem: str = "drums", buckets: int = 1600):
         raise HTTPException(400, str(e)) from e
 
 
+@app.post("/api/jobs/{job_id}/stems", status_code=202)
+def add_stems(job_id: str, payload: dict = Body(...)):
+    """이미 분리한 곡에 빠진 스템(보컬 등)을 다시 분리해 넣는다 (GPU 작업 줄에서 차례로)."""
+    job = _require_job(job_id, done=True)
+    stems = payload.get("stems")
+    if not isinstance(stems, list) or not all(isinstance(s, str) for s in stems):
+        raise HTTPException(400, "stems 는 문자열 배열이어야 합니다.")
+    try:
+        return store.submit_stems(job, stems)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.get("/api/jobs/{job_id}/stems/missing")
+def missing_stems(job_id: str):
+    job = _require_job(job_id, done=True)
+    return {"missing": store.missing_stems(job)}
+
+
 @app.post("/api/jobs/{job_id}/mixdown")
 def mixdown(job_id: str, payload: dict = Body(...)):
     """믹서에서 들리는 트랙만 합쳐 한 파일로 만든다."""

@@ -8,6 +8,8 @@ import type { Job } from "../types";
 import { ownsJob, useMe } from "../lib/me";
 import { Mixer } from "./Mixer";
 
+const STEM_KO: Record<string, string> = { vocals: "보컬", drums: "드럼", bass: "베이스", other: "기타" };
+
 const LABEL: Record<string, string> = {
   queued: "대기",
   downloading: "다운로드",
@@ -54,6 +56,26 @@ export function JobRow({
       onChanged();
     } catch (e) {
       await notice("공유를 바꾸지 못했습니다", (e as Error).message);
+    }
+  };
+  const extraBusy = job.extra?.status === "queued" || job.extra?.status === "running";
+  const addStems = async () => {
+    try {
+      const { missing } = await api.missingStems(job.id);
+      if (!missing.length) return void (await notice("추가할 스템이 없습니다", "드럼·베이스·보컬·기타가 모두 있습니다."));
+      const pick = await pickMany({
+        title: `${name} 스템 추가`,
+        message: "고른 스템을 다시 분리해 이 곡에 넣습니다. 원본(original)이 있으면 그걸로, 없으면 있는 트랙을 합쳐 분리합니다.",
+        items: missing.map((s) => ({ label: STEM_KO[s] ?? s, value: s })),
+        selected: [],
+        okText: "분리",
+        empty: "추가할 스템이 없습니다.",
+      });
+      if (!pick?.length) return;
+      await api.addStems(job.id, pick);
+      onChanged();
+    } catch (e) {
+      await notice("스템을 추가하지 못했습니다", (e as Error).message);
     }
   };
   const done = ["done", "error"].includes(job.status);
@@ -148,6 +170,19 @@ export function JobRow({
             </details>
           )}
 
+          {job.extra && job.extra.status !== "done" && (
+            <div className="meta" style={{ marginTop: 8 }}>
+              {job.extra.status === "error" ? (
+                <span className="err">스템 추가 실패: {job.extra.error}</span>
+              ) : (
+                <>
+                  {job.extra.stems.map((s) => STEM_KO[s] ?? s).join("·")} 분리{" "}
+                  {job.extra.status === "queued" ? "대기 중" : `중 ${Math.round(job.extra.progress * 100)}%`}
+                </>
+              )}
+            </div>
+          )}
+
           <div className="actions">
             {job.video_id && (
               <a className="meta" href={`https://www.youtube.com/watch?v=${job.video_id}`} target="_blank" rel="noopener">
@@ -158,6 +193,12 @@ export function JobRow({
             {me.admin && job.status === "done" && (
               <button className="ghost" onClick={() => void share()} title="이 곡을 볼 수 있는 접속 링크 고르기">
                 공유{sharedTo.length ? ` (${sharedTo.length})` : ""}
+              </button>
+            )}
+            {job.status === "done" && canEdit && mine && (
+              <button className="ghost" disabled={extraBusy} onClick={() => void addStems()}
+                title="빠진 스템(보컬 등)을 다시 분리해 이 곡에 넣습니다">
+                {extraBusy ? "스템 분리 중…" : "스템 추가"}
               </button>
             )}
             {done && canEdit && mine && (

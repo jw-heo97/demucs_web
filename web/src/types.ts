@@ -104,6 +104,8 @@ export interface Job {
   bar_count: number;
   beat_count: number;
   files: JobFile[];
+  /** 이미 있는 곡에 스템 추가 분리 (진행 중이거나 막 끝난 것) */
+  extra?: { stems: string[]; status: "queued" | "running" | "done" | "error"; progress: number; error: string | null } | null;
   tracks?: JobTrack[];
   /** 만든 사람 (access.owner_key). 없으면 관리자 것 */
   owner?: string | null;
