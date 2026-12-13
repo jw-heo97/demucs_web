@@ -77,8 +77,11 @@ export function App() {
       .info()
       .then((d) =>
         setInfo(
-          `모델 ${d.model} · ${d.device === "cuda" ? `${d.gpu} (sm_${(d.capability ?? []).join("")})` : "CPU"}` +
-            ` · ${d.samplerate} Hz · 최대 ${Math.floor(d.max_duration_sec / 60)}분`,
+          d.worker_online !== undefined
+            ? `모델 ${d.model} · 분리는 작업 PC (${d.worker_online ? "켜져 있음" : "꺼져 있음 — 켜지면 처리"})` +
+                ` · 최대 ${Math.floor(d.max_duration_sec / 60)}분`
+            : `모델 ${d.model} · ${d.device === "cuda" ? `${d.gpu} (sm_${(d.capability ?? []).join("")})` : "CPU"}` +
+                ` · ${d.samplerate} Hz · 최대 ${Math.floor(d.max_duration_sec / 60)}분`,
         ),
       )
       .catch(() => setInfo(""));

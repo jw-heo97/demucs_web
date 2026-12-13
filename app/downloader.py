@@ -112,6 +112,21 @@ def search(query: str, limit: int = 12) -> list[dict]:
     return items
 
 
+def _oembed(video_id: str) -> Optional[dict]:
+    import json
+    import urllib.request
+
+    try:
+        u = f"https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v={video_id}"
+        with urllib.request.urlopen(u, timeout=10) as r:
+            d = json.loads(r.read())
+    except Exception:  # noqa: BLE001 — 비공개·삭제 영상은 401/404
+        return None
+    return {"video_id": video_id, "title": d.get("title") or video_id, "channel": d.get("author_name"),
+            "duration": 0.0, "thumbnail": f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg",
+            "playable_in_embed": None, "availability": None, "live": False}
+
+
 def probe_metadata(url_or_id: str) -> dict:
     """다운로드 없이 제목/길이만 조회한다. 제목 입력란 자동 채우기에 쓴다."""
     video_id = extract_video_id(url_or_id)
@@ -126,6 +141,12 @@ def probe_metadata(url_or_id: str) -> dict:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
     except yt_dlp.utils.DownloadError as e:
+        # 상시 서버(데이터센터 IP)는 YouTube 가 '봇 확인'으로 막는다. 그때는 oEmbed 로 제목만 받는다
+        # (길이·라이브 여부는 모른다 — 작업 PC 가 받으면서 다시 확인한다)
+        if "bot" in str(e).lower():
+            fb = _oembed(video_id)
+            if fb:
+                return fb
         raise DownloadError(f"영상 정보 조회 실패: {str(e)[:300]}") from e
 
     data = {
