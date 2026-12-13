@@ -236,11 +236,14 @@ def _need_server() -> None:
 
 
 @app.get("/api/worker/next")
-async def worker_next():
+async def worker_next(request: Request):
     """작업 PC 가 오래 물고 기다린다(long poll). 일이 없으면 204."""
     _need_server()
     spec = await asyncio.to_thread(store.claim, 25.0)
     if spec is None:
+        return Response(status_code=204)
+    if await request.is_disconnected():   # 그사이 작업 PC 가 끊겼다 (다시 띄움 등)
+        store.requeue(spec["item"])
         return Response(status_code=204)
     return spec
 
@@ -284,6 +287,32 @@ async def worker_result(request: Request, item: str):
             raise HTTPException(400, str(e))
     finally:
         tmp.unlink(missing_ok=True)
+
+
+# --- AI 악보 에이전트가 쓰는 영상 받기 (서버 모드: 작업 PC 가 받아 올린다) ---
+@app.post("/api/video-fetch", status_code=202)
+def video_fetch(body: dict = Body(...)):
+    _need_server()
+    try:
+        return store.submit_video(str(body.get("url") or ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/video-fetch/{fid}")
+def video_fetch_status(fid: str):
+    info = store.fetch_info(fid)
+    if info is None:
+        raise HTTPException(404, "없는 요청입니다.")
+    return info
+
+
+@app.get("/api/video-fetch/{fid}/file")
+def video_fetch_file(fid: str):
+    p = store.fetch_path(fid)
+    if p is None or not p.is_file():
+        raise HTTPException(404, "아직 받지 못했습니다.")
+    return FileResponse(p)
 
 
 @app.get("/api/search")
