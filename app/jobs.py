@@ -121,6 +121,9 @@ class Job:
     sounds: list[bool] = field(default_factory=list)   # 그 박에서 클릭이 울리는지
     bars: list[dict] = field(default_factory=list)     # 마디별 시작 시각·박자표
     files: list[dict[str, Any]] = field(default_factory=list)
+    # 이미 있는 곡에 스템 추가 분리 상태 {stems, status: queued|running|done|error, progress, error}
+    # (메모리에만 — 재시작하면 사라져도 된다)
+    extra: Optional[dict] = None
 
     # 누가 만든 곡인가 (access.owner_key / owner_name). 없으면 관리자 것(예전 곡).
     owner: Optional[str] = None
@@ -182,6 +185,7 @@ class Job:
             "bar_count": len(self.bars),
             "beat_count": len(self.beats),
             "files": self.files,
+            "extra": self.extra,
             # 사용자 트랙(녹음·반주). 믹서가 스템 뒤에 붙인다 (app/tracks.py)
             "tracks": self.track_entries(),
             "owner": self.owner,
@@ -476,6 +480,12 @@ class JobStore:
                 continue
             if not job_id:
                 continue
+            if job_id.startswith("stems:"):
+                job = self.get(job_id[6:])
+                if job:
+                    self._run_stems(job)
+                self._queue.task_done()
+                continue
             job = self.get(job_id)
             if job:
                 try:
@@ -625,6 +635,88 @@ class JobStore:
         finally:
             job.finished_at = time.time()
             shutil.rmtree(work, ignore_errors=True)
+
+    # --- 이미 있는 곡에 스템 추가 분리 ---
+    def missing_stems(self, job: Job) -> list[str]:
+        d = job.out_dir
+        if not d:
+            return []
+        return [s for s in STEMS if self._find_stem(d, s) is None]
+
+    def submit_stems(self, job: Job, stems: list[str]) -> dict:
+        """빠진 스템을 다시 분리해 넣는다. 원본(original)이 있으면 그걸, 없으면 있는 트랙을 합쳐 쓴다."""
+        if job.status != "done" or not job.out_dir:
+            raise ValueError("완료된 곡에만 할 수 있습니다.")
+        if job.extra and job.extra.get("status") in ("queued", "running"):
+            raise ValueError("이미 추가 분리 중입니다.")
+        bad = [s for s in stems if s not in STEMS]
+        if bad or not stems:
+            raise ValueError(f"스템은 {list(STEMS)} 중에서 골라 주세요.")
+        have = [s for s in stems if s not in self.missing_stems(job)]
+        if have:
+            raise ValueError(f"이미 있는 스템입니다: {have}")
+        if self._resplit_source(job.out_dir) is None:
+            raise ValueError("다시 분리할 원본이 없습니다 (original 이나 트랙 파일이 필요합니다).")
+        job.extra = {"stems": stems, "status": "queued", "progress": 0.0, "error": None}
+        try:
+            self._queue.put_nowait("stems:" + job.id)
+        except queue.Full:
+            job.extra = None
+            raise ValueError("작업 대기열이 꽉 찼습니다. 잠시 뒤에 다시 해 주세요.")
+        return job.extra
+
+    def _resplit_source(self, d: Path) -> Optional[list[Path]]:
+        """다시 분리할 곡 전체 소리: original 이 있으면 그것, 없으면 합치면 곡 전체가 되는 트랙들."""
+        o = self._find_stem(d, "original")
+        if o:
+            return [o]
+        parts = {s: self._find_stem(d, s) for s in STEMS}
+        for s in STEMS:  # 드럼 + 드럼 제외 처럼, 한 스템과 그 나머지
+            a, b = parts[s], self._find_stem(d, f"no_{s}")
+            if a and b:
+                return [a, b]
+        if all(parts.values()):
+            return list(parts.values())  # type: ignore[arg-type]
+        return None
+
+    def _run_stems(self, job: Job) -> None:
+        ex = job.extra or {}
+        d = job.out_dir
+        try:
+            ex["status"] = "running"
+            src = self._resplit_source(d) if d else None
+            if not src:
+                raise ValueError("다시 분리할 원본이 없습니다.")
+            sr = separator.get_loaded_model().samplerate
+            audio = None
+            for p in src:
+                a = audio_io.decode(p, sample_rate=sr)
+                if audio is None:
+                    audio = a
+                else:
+                    n = min(audio.shape[-1], a.shape[-1])
+                    audio = audio[:, :n] + a[:, :n]
+            ex["progress"] = 0.1
+
+            def prog(f: float) -> None:
+                ex["progress"] = 0.1 + 0.75 * f
+
+            stems = separator.separate(audio, progress_cb=prog)
+            base = d.name
+            want_wav = job.fmt in ("wav", "both") or (d / "wav").is_dir()
+            want_mp3 = job.fmt in ("mp3", "both") or (d / "mp3").is_dir()
+            for name in ex["stems"]:
+                if want_wav:
+                    audio_io.save_wav(d / "wav" / f"{base}_{name}.wav", stems[name], sr)
+                if want_mp3:
+                    audio_io.save_mp3(d / "mp3" / f"{base}_{name}.mp3", stems[name], sr)
+            job.files = self._scan_files(job, d)
+            ex["progress"] = 1.0
+            ex["status"] = "done"
+        except Exception as e:  # 워커는 죽으면 안 된다
+            ex["status"] = "error"
+            ex["error"] = f"{type(e).__name__}: {e}"[:300]
+            traceback.print_exc()
 
     def _write_outputs(self, job: Job, stems: dict, original: Any, sr: int,
                        out_dir: Path, base: str, click: Any = None) -> None:
