@@ -286,6 +286,32 @@ async def worker_result(request: Request, item: str):
         tmp.unlink(missing_ok=True)
 
 
+# --- AI 악보 에이전트가 쓰는 영상 받기 (서버 모드: 작업 PC 가 받아 올린다) ---
+@app.post("/api/video-fetch", status_code=202)
+def video_fetch(body: dict = Body(...)):
+    _need_server()
+    try:
+        return store.submit_video(str(body.get("url") or ""))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/video-fetch/{fid}")
+def video_fetch_status(fid: str):
+    info = store.fetch_info(fid)
+    if info is None:
+        raise HTTPException(404, "없는 요청입니다.")
+    return info
+
+
+@app.get("/api/video-fetch/{fid}/file")
+def video_fetch_file(fid: str):
+    p = store.fetch_path(fid)
+    if p is None or not p.is_file():
+        raise HTTPException(404, "아직 받지 못했습니다.")
+    return FileResponse(p)
+
+
 @app.get("/api/search")
 def api_search(q: str, limit: int = 12):
     """YouTube 검색. Data API 키 없이 yt-dlp 로 처리한다.

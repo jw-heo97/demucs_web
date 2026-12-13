@@ -4,6 +4,7 @@
   - YouTube 다운로드 — 데이터센터 IP 는 YouTube 가 막으므로 집 회선에서 받는다
   - Demucs 분리 · BPM · 메트로놈 · 재생용 mp3
   - 이미 있는 곡에 스템 추가
+  - AI 악보용 악보 영상 받기 (서버의 에이전트가 요청한다)
 
 흐름: GET /api/worker/next (오래 물고 기다림) → 처리하며 POST /api/worker/progress
       → 결과 폴더를 tar 로 POST /api/worker/result. 이 PC 가 꺼져 있으면 서버의 작업은 기다린다.
@@ -24,8 +25,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import subprocess
+
 import separator
-from config import OUTPUT_DIR, SERVER_URL, WORK_DIR, WORKER_TOKEN
+from config import COOKIES_FILE, OUTPUT_DIR, SERVER_URL, WORK_DIR, WORKER_TOKEN, YTDLP_CLIENTS
 from jobs import Job, JobStore
 
 HEADERS = {"X-Worker-Token": WORKER_TOKEN}
@@ -147,6 +150,50 @@ def run_stems(store: JobStore, spec: dict) -> None:
         shutil.rmtree(d, ignore_errors=True)
 
 
+def run_video(spec: dict) -> None:
+    """AI 악보용 영상(1080p 이하 + 소리)을 받아 올린다. agent/scorevid.download 와 같은 방식."""
+    item, url = spec["item"], spec["url"]
+    d = WORK_DIR / f"video-{item[6:]}"
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir(parents=True)
+    state = {"stage": "작업 PC 가 영상 받는 중"}
+    rep = Reporter(item, lambda: {"status": "running", "stage": state["stage"]})
+    try:
+        last = ""
+        got = None
+        for c in YTDLP_CLIENTS:
+            for f in d.glob("video.*"):
+                f.unlink()
+            cmd = ["yt-dlp", "-q", "--no-warnings", "--no-playlist",
+                   "-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "--merge-output-format", "mkv",
+                   "-o", str(d / "video.%(ext)s"), url]
+            if shutil.which("node"):
+                cmd[1:1] = ["--js-runtimes", "node"]
+            if c:
+                cmd[1:1] = ["--extractor-args", f"youtube:player_client={c}"]
+            if COOKIES_FILE and COOKIES_FILE.exists():
+                cmd[1:1] = ["--cookies", str(COOKIES_FILE)]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+            got = next((f for f in sorted(d.glob("video.*")) if f.suffix in (".mkv", ".mp4", ".webm")), None)
+            if r.returncode == 0 and got:
+                break
+            last = f"{c or 'default'}: {r.stderr.strip()[-200:]}"
+            log("영상 재시도 —", last)
+            state["stage"] = f"작업 PC 가 영상 받는 중 (다시 시도: {c or 'default'})"
+            got = None
+        if not got:
+            raise RuntimeError(f"영상을 받지 못했습니다 ({last})")
+        rep.stop()
+        upload(item, d, only=[got])
+        log("영상 올림", got.stat().st_size // 1_000_000, "MB")
+    except Exception as e:  # noqa: BLE001
+        rep.stop()
+        traceback.print_exc()
+        rep.send(status="error", error=f"{type(e).__name__}: {e}")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main() -> None:
     if not SERVER_URL or not WORKER_TOKEN:
         raise SystemExit("SERVER_URL 과 WORKER_TOKEN 을 .env 에 넣어 주세요.")
@@ -172,7 +219,10 @@ def main() -> None:
         if status == 204 or not spec:
             continue
         log("받음", spec["kind"], spec["item"])
-        (run_stems if spec["kind"] == "stems" else run_new)(store, spec)
+        if spec["kind"] == "video":
+            run_video(spec)
+        else:
+            (run_stems if spec["kind"] == "stems" else run_new)(store, spec)
 
 
 if __name__ == "__main__":

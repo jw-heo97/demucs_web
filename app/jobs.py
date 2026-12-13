@@ -213,6 +213,8 @@ class JobStore:
         # ROLE=server: 작업 PC 가 가져간 작업 {큐 항목: 마지막 보고 시각}, 작업 PC 가 마지막으로 물어본 시각
         self._claims: dict[str, float] = {}
         self.worker_seen: float = 0.0
+        # AI 악보용 영상 받기 {id: {url, status, error, path, at}} — 서버 IP 는 YouTube 가 막아 작업 PC 가 받는다
+        self._fetches: dict[str, dict] = {}
 
     # --- 조회 ---
     def get(self, job_id: str) -> Optional[Job]:
@@ -509,7 +511,37 @@ class JobStore:
             return spec
         return None
 
+    # --- AI 악보 영상 받기 (agent → api → 작업 PC) ---
+    def submit_video(self, url: str) -> dict:
+        url = (url or "").strip()
+        if not url.startswith(("http://", "https://")):
+            raise ValueError("영상 주소가 필요합니다.")
+        fid = uuid.uuid4().hex[:12]
+        f = {"id": fid, "url": url, "status": "queued", "stage": self.waiting_stage(),
+             "error": None, "path": None, "at": time.time()}
+        self._fetches[fid] = f
+        try:
+            self._queue.put_nowait("video:" + fid)
+        except queue.Full:
+            self._fetches.pop(fid, None)
+            raise ValueError("작업 대기열이 꽉 찼습니다.")
+        return self.fetch_info(fid)
+
+    def fetch_info(self, fid: str) -> Optional[dict]:
+        f = self._fetches.get(fid)
+        return None if f is None else {k: f[k] for k in ("id", "status", "stage", "error")}
+
+    def fetch_path(self, fid: str) -> Optional[Path]:
+        f = self._fetches.get(fid)
+        return f["path"] if f and f["status"] == "done" else None
+
     def _spec_of(self, item: str) -> Optional[dict]:
+        if item.startswith("video:"):
+            f = self._fetches.get(item[6:])
+            if not f:
+                return None
+            f["status"], f["stage"] = "running", "작업 PC 가 받는 중"
+            return {"kind": "video", "item": item, "url": f["url"]}
         if item.startswith("stems:"):
             job = self.get(item[6:])
             if not job or not job.out_dir or not job.extra:
@@ -540,6 +572,17 @@ class JobStore:
         if item not in self._claims:
             return False
         self._claims[item] = time.time()
+        if item.startswith("video:"):
+            f = self._fetches.get(item[6:])
+            if not f:
+                self._claims.pop(item, None)
+                return False
+            if status == "error":
+                f["status"], f["error"] = "error", (error or "작업 PC 에서 실패")[:500]
+                self._claims.pop(item, None)
+            elif stage:
+                f["stage"] = stage[:200]
+            return True
         stems = item.startswith("stems:")
         job = self.get(item[6:] if stems else item)
         if not job:
@@ -574,6 +617,8 @@ class JobStore:
 
         if item not in self._claims:
             raise ValueError("넘겨준 적 없는 작업입니다.")
+        if item.startswith("video:"):
+            return self._accept_video(item, tar_path)
         stems = item.startswith("stems:")
         job = self.get(item[6:] if stems else item)
         if not job:
@@ -600,6 +645,31 @@ class JobStore:
             shutil.rmtree(tmp, ignore_errors=True)
             self._claims.pop(item, None)
         return {"ok": True}
+
+    def _accept_video(self, item: str, tar_path: Path) -> dict:
+        import tarfile
+
+        f = self._fetches.get(item[6:])
+        try:
+            if not f:
+                raise ValueError("그사이 사라진 요청입니다.")
+            d = WORK_DIR / "videos" / f["id"]
+            d.mkdir(parents=True, exist_ok=True)
+            with tarfile.open(tar_path) as tf:
+                ms = [m for m in tf.getmembers() if m.isfile()]
+                if len(ms) != 1:
+                    raise ValueError("영상 파일이 하나여야 합니다.")
+                ext = Path(ms[0].name).suffix.lower()
+                if ext not in (".mkv", ".mp4", ".webm"):
+                    raise ValueError(f"영상 형식이 아닙니다: {ext}")
+                src = tf.extractfile(ms[0])
+                p = d / f"video{ext}"
+                with open(p, "wb") as out:
+                    shutil.copyfileobj(src, out)
+            f.update(status="done", stage="받음", path=p)
+            return {"ok": True}
+        finally:
+            self._claims.pop(item, None)
 
     def _merge_stems(self, job: Job, src: Path) -> None:
         d = job.out_dir
@@ -669,6 +739,11 @@ class JobStore:
                 if now - t < WORKER_STALL_SEC:
                     continue
                 self._claims.pop(item, None)
+                if item.startswith("video:"):
+                    f = self._fetches.get(item[6:])
+                    if f:
+                        f.update(status="error", error="작업 PC 가 응답이 없어 멈췄습니다.")
+                    continue
                 stems = item.startswith("stems:")
                 job = self.get(item[6:] if stems else item)
                 msg = f"작업 PC 가 {WORKER_STALL_SEC // 60}분 동안 응답이 없어 멈췄습니다. 다시 시도해 주세요."
@@ -676,6 +751,13 @@ class JobStore:
                     job.extra.update(status="error", error=msg)
                 elif job and job.status not in ("done", "error"):
                     job.status, job.stage, job.error, job.finished_at = "error", "실패", msg, now
+            # 받은 영상은 하루 지나면 지운다 (에이전트는 받자마자 자기 작업 폴더로 가져간다)
+            for fid, f in list(self._fetches.items()):
+                if now - f["at"] > 86400:
+                    self._fetches.pop(fid, None)
+                    shutil.rmtree(WORK_DIR / "videos" / fid, ignore_errors=True)
+                elif f["status"] == "queued":
+                    f["stage"] = self.waiting_stage()
             # 대기 중인 작업의 안내 문구를 작업 PC 상태에 맞춘다
             label = self.waiting_stage()
             with self._lock:

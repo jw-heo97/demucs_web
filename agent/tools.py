@@ -8,6 +8,7 @@ import asyncio
 import base64
 import io
 import json
+import os
 import shutil
 import time
 from pathlib import Path
@@ -287,6 +288,41 @@ def refine_anchor(run: Run, anchor: float, bpm: float, beats: dict[int, float]) 
     return {"now": now, "best": top, "table": rows}
 
 
+# 상시 서버(데이터센터 IP)는 YouTube 가 막는다 — 집 작업 PC 가 받아 api 에 올린 것을 가져온다
+VIDEO_VIA_WORKER = os.environ.get("VIDEO_VIA_WORKER", "").strip() in ("1", "true", "yes")
+
+
+async def _download_via_worker(run: "Run") -> Path:
+    f = await _api("POST", "/api/video-fetch", json={"url": run.score_url})
+    run.log("영상은 작업 PC 가 받습니다")
+    last = ""
+    deadline = time.time() + 3600
+    while time.time() < deadline:
+        await asyncio.sleep(3)
+        f = await _api("GET", f"/api/video-fetch/{f['id']}")
+        if f["stage"] != last:
+            last = f["stage"]
+            run.log(last)
+        if f["status"] == "error":
+            raise RuntimeError(f["error"] or "작업 PC 가 영상을 받지 못했습니다")
+        if f["status"] == "done":
+            break
+    else:
+        raise RuntimeError("작업 PC 가 1시간 안에 영상을 받지 못했습니다 (PC 가 꺼져 있나요?)")
+    d = run.dir / "video"
+    d.mkdir(parents=True, exist_ok=True)
+    out = d / "video.mkv"
+    async with httpx.AsyncClient(base_url=API, timeout=600) as c:
+        async with c.stream("GET", f"/api/video-fetch/{f['id']}/file") as r:
+            r.raise_for_status()
+            with open(out, "wb") as fh:
+                async for chunk in r.aiter_bytes(1 << 20):
+                    fh.write(chunk)
+    p = sv.probe(out)
+    run.log(f"영상 받음 (작업 PC): {p['w']}x{p['h']} {p['duration']:.0f}초")
+    return out
+
+
 async def _api(method: str, path: str, **kw) -> Any:
     async with httpx.AsyncClient(base_url=API, timeout=120) as c:
         r = await c.request(method, path, **kw)
@@ -322,7 +358,10 @@ def build_server(run: Run):
     async def download_video(args):
         run.dir.mkdir(parents=True, exist_ok=True)
         try:
-            run.video = await asyncio.to_thread(sv.download, run.score_url, run.dir / "video", run.log)
+            if VIDEO_VIA_WORKER:
+                run.video = await _download_via_worker(run)
+            else:
+                run.video = await asyncio.to_thread(sv.download, run.score_url, run.dir / "video", run.log)
         except Exception as e:  # noqa: BLE001
             return _err(str(e))
         p = sv.probe(run.video)

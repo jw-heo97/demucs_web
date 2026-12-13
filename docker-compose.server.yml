@@ -48,6 +48,8 @@ services:
     environment:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       AGENT_MODEL: ${AGENT_MODEL:-}
+      # 악보 영상은 집 작업 PC 가 받는다 (이 서버 IP 는 YouTube 가 막는다)
+      VIDEO_VIA_WORKER: "1"
     volumes:
       - ./data/output:/data/output
       - agent-work:/work
