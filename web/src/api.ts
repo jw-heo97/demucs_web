@@ -158,6 +158,7 @@ export const api = {
       gpu?: string;
       capability?: number[];
       samplerate: number;
+      worker_online?: boolean;
       max_duration_sec: number;
       queue: number;
       build?: string;
