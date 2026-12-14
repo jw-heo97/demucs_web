@@ -25,8 +25,11 @@ WORKDIR /app
 COPY requirements-server.txt .
 RUN pip install -r requirements-server.txt
 
-ARG YTDLP_VERSION=2026.7.4
-RUN pip install "yt-dlp==${YTDLP_VERSION}"
+ARG YTDLP_VERSION=2026.12.12
+# YouTube 는 JS 검사(서명·n 값)를 풀어야 403 없이 받게 해 준다 — yt-dlp 에 JS 런타임(node)과
+# 풀이 스크립트(yt-dlp-ejs, [default] 에 포함)가 필요하다. 없으면 대부분 클라이언트가 403/포맷 없음.
+COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+RUN pip install "yt-dlp[default]==${YTDLP_VERSION}" && node --version
 
 # 구간 안내 음성 (app/tts.py) — 원래 Dockerfile 과 같은 목소리
 ARG PIPER_VOICE=en_US-lessac-medium

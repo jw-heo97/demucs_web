@@ -3,7 +3,7 @@ services:
     build:
       context: .
       args:
-        YTDLP_VERSION: ${YTDLP_VERSION:-2026.7.4}
+        YTDLP_VERSION: ${YTDLP_VERSION:-2026.12.12}
     image: demucs-web:latest
     container_name: demucs-api
     restart: unless-stopped
