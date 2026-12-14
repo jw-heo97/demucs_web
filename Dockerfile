@@ -43,8 +43,11 @@ RUN pip install -r requirements.txt
 
 # yt-dlp 는 자주 갱신해야 하므로 별도 레이어. 갱신 시:
 #   docker compose build --build-arg YTDLP_VERSION=2026.8.1 api
-ARG YTDLP_VERSION=2026.7.4
-RUN pip install "yt-dlp==${YTDLP_VERSION}"
+ARG YTDLP_VERSION=2026.12.12
+# YouTube 는 JS 검사(서명·n 값)를 풀어야 403 없이 받게 해 준다 — yt-dlp 에 JS 런타임(node)과
+# 풀이 스크립트(yt-dlp-ejs, [default] 에 포함)가 필요하다. 없으면 대부분 클라이언트가 403/포맷 없음.
+COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+RUN pip install "yt-dlp[default]==${YTDLP_VERSION}" && node --version
 
 # htdemucs 가중치(~320MB)를 이미지에 미리 굽는다.
 # 이걸 안 하면 컨테이너를 새로 만들 때마다 매번 재다운로드한다.

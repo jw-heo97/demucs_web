@@ -7,6 +7,7 @@ Windows ffmpeg 절대경로 하드코딩도 전부 제거 — 컨테이너 PATH 
 from __future__ import annotations
 
 import re
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -32,6 +33,9 @@ class DownloadError(RuntimeError):
 
 def _base_opts() -> dict:
     opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "socket_timeout": 20}
+    # JS 검사 풀이용 런타임. yt-dlp 는 기본으로 deno 만 찾으므로 이미지에 넣은 node 를 알려 준다
+    if shutil.which("node"):
+        opts["js_runtimes"] = {"node": {}}
     if COOKIES_FILE and COOKIES_FILE.exists():
         opts["cookiefile"] = str(COOKIES_FILE)
     return opts
@@ -227,14 +231,14 @@ def download_audio(
                     "YouTube 봇 확인에 걸렸습니다. 쿠키 파일이 필요합니다 "
                     "(secrets/cookies.txt 마운트 후 COOKIES_FILE 설정)."
                 ) from e
-            # 403/차단 계열이면 다음 클라이언트로 넘어간다
-            if any(k in low for k in ("403", "forbidden", "unable to download video data",
-                                      "requested format is not available",
-                                      "player response", "nsig")):
-                print(f"[yt-dlp] {client or 'default'} 실패, 다음 클라이언트 시도: {msg[:120]}",
-                      flush=True)
-                continue
-            raise DownloadError(f"다운로드 실패: {msg[:400]}") from e
+            # 영상 자체가 없는 경우만 바로 멈춘다. 나머지(403, 포맷 없음, 'page needs to be reloaded',
+            # DRM 처럼 클라이언트마다 다르게 나오는 것)는 다음 클라이언트로 넘어간다 — 예전엔 목록에 없는
+            # 오류 하나에 남은 클라이언트를 안 써 보고 바로 실패했다.
+            if any(k in low for k in ("video unavailable", "private video", "has been removed",
+                                      "this live event", "is not a valid url")):
+                raise DownloadError(f"다운로드 실패: {msg[:400]}") from e
+            print(f"[yt-dlp] {client or 'default'} 실패, 다음 클라이언트 시도: {msg[:120]}", flush=True)
+            continue
 
     if info is None or path is None:
         raise DownloadError(
