@@ -257,6 +257,18 @@ async def endpoint(ws: WebSocket) -> None:
                     if tr["song"] and access.job_guard and not access.job_guard(tr["song"], who, dv):
                         raise ValueError("볼 수 없는 곡입니다.")
                     room.transport = tr
+                elif t == "measure":
+                    # 마이크로 맞추기: 모든 기기가 이 순서로 차례차례 소리를 낸다 (web/src/lib/micCalib.ts)
+                    if room.transport["play"]:
+                        raise ValueError("재생을 멈추고 재야 합니다.")
+                    msg = {"t": "measure", "at": now_ms() + 2000, "order": [x.n for x in room.members.values()]}
+                    await asyncio.gather(*(_send(x.ws, msg) for x in list(room.members.values())))
+                    continue
+                elif t == "trims":
+                    trims = {str(k): int(_num(v, -1000, 1000)) for k, v in m.get("trims").items()}
+                    await asyncio.gather(*(_send(x.ws, {"t": "trim", "ms": trims[str(x.n)]})
+                                           for x in list(room.members.values()) if str(x.n) in trims))
+                    continue        # 기기가 받은 값을 status 로 알려 오면 모두에게 퍼진다
                 elif t == "close":
                     room = None
                 else:

@@ -1,7 +1,49 @@
 /** 예비박·실시간 메트로놈·재생기가 함께 쓰는 AudioContext. 페이지에 하나만 둔다. */
 let shared: AudioContext | null = null;
 
-export const audioCtx = () => (shared ??= new AudioContext());
+export const audioCtx = () => {
+  if (!shared) {
+    session("playback");
+    shared = new AudioContext();
+  }
+  return shared;
+};
+
+/**
+ * 아이폰·아이패드(사파리 16.4+): Web Audio 소리는 기본이 '효과음' 이라 무음 모드면 안 난다. 음악 앱처럼
+ * 'playback' 으로 알려 무음 모드에서도 나게 한다. 다른 브라우저에는 이 기능이 없고 필요도 없다.
+ */
+function session(type: "playback" | "auto") {
+  const s = (navigator as { audioSession?: { type: string } }).audioSession;
+  try {
+    if (s) s.type = type;
+  } catch {
+    /* 못 바꾸면 예전처럼 무음 모드를 따른다 */
+  }
+}
+
+/** 마이크를 연다. 'playback' 인 채로는 사파리가 마이크를 막으므로 쓰는 동안만 자동으로 돌린다 */
+export async function openMic(deviceId?: string): Promise<MediaStream> {
+  session("auto");
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+        ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+      },
+    });
+  } catch (e) {
+    session("playback");
+    throw e;
+  }
+}
+
+export function closeMic(stream: MediaStream) {
+  stream.getTracks().forEach((t) => t.stop());
+  session("playback");
+}
 
 /**
  * 메트로놈·예비박이 나가는 출구. 볼륨을 100% 넘게(최대 600%) 올려도 찌그러지지 않게

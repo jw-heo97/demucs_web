@@ -4,15 +4,17 @@ import { useConductor } from "../hooks/useConductor";
 import { useRoom } from "../hooks/useRoom";
 import { audioCtx, metroOut, scheduleClick } from "../lib/audioCtx";
 import { confirmBox } from "../lib/dialog";
+import { endOf, keepAwake, playChirp, slotsOf } from "../lib/micCalib";
 import { segmentAt, type RoomLoop, type RoomPlay, type Transport } from "../lib/ensemble";
 import { atSongStart, barsFromMap, countInLead } from "../lib/songmap";
 import type { Job } from "../types";
 import type { Conduct, MixerControl } from "./Mixer";
+import { MicCalib } from "./MicCalib";
 import { PlayView } from "./PlayView";
 import { SongPicker } from "./SongPicker";
 
 const LS_TRIM = "ensemble.trimMs";
-const TRIM_LIMIT = 400;
+const TRIM_LIMIT = 800;
 const nameOf = (j: Job) => j.folder ?? j.title_override ?? j.title ?? j.url;
 const IDLE: Transport = { song: null, pos: 0, rate: 1, loop: null, count: 4, play: null };
 
@@ -230,10 +232,11 @@ export function EnsembleTab({
 
   // ---------------- 맞춤 소리 ----------------
   const [tone, setTone] = useState(false);
+  const measuring = !!r.measure;
   const trimRef = useRef(trim);
   trimRef.current = trim;
   useEffect(() => {
-    if (!tone || playing || !inRoom) return;
+    if (!tone || playing || !inRoom || measuring) return;
     const ctx = audioCtx();
     let last = 0;
     const id = window.setInterval(() => {
@@ -247,7 +250,38 @@ export function EnsembleTab({
       scheduleClick(ctx, when, n % 4 === 0 ? 1500 : 1000, metroOut(ctx));
     }, 40);
     return () => window.clearInterval(id);
-  }, [tone, playing, inRoom, clock, out]);
+  }, [tone, playing, inRoom, measuring, clock, out]);
+
+  // ---------------- 마이크로 한번에 맞추기 ----------------
+  const [micOpen, setMicOpen] = useState(false);
+  const { measure, given, endMeasure } = r;
+  const me = room?.me ?? null;
+  // 내 차례에 소리를 낸다. 맞춤값은 빼고 낸다 — 지금 값이 얼마든 처음부터 다시 재는 것이다
+  useEffect(() => {
+    if (!measure) return;
+    if (playing || !inRoom) return endMeasure();
+    const ctx = audioCtx();
+    const quiet = keepAwake(ctx);
+    const mine = slotsOf(measure).filter((s) => s.n === me);
+    const end = endOf(measure) + 800;
+    const id = window.setInterval(() => {
+      const now = clock.now();
+      if (now === null) return;
+      if (now > end) return endMeasure();
+      while (mine.length && mine[0].at - now < 400) {
+        const s = mine.shift()!;
+        const when = out.ready ? out.ctxAt(s.at - clock.offset!) : 0;
+        if (when > ctx.currentTime + 0.01) playChirp(ctx, when);
+      }
+    }, 50);
+    return () => {
+      window.clearInterval(id);
+      quiet();
+    };
+  }, [measure, playing, inRoom, me, clock, out, endMeasure]);
+  useEffect(() => {
+    if (given) setTrim(given.ms);
+  }, [given]);
 
   const wake = () => void audioCtx().resume();
 
@@ -361,6 +395,11 @@ export function EnsembleTab({
           <button className={`ghost${tone ? " on" : ""}`} onClick={() => setTone(!tone)} disabled={playing} title="모든 기기가 같은 순간에 1초마다 '삐' 를 냅니다">
             맞춤 소리
           </button>
+          {host && (
+            <button className={`ghost${micOpen ? " on" : ""}`} onClick={() => setMicOpen(!micOpen)} disabled={playing || measuring}>
+              마이크로 한번에 맞추기
+            </button>
+          )}
           <span className="ens-ms">
           <span className="meta">내 소리</span>
           <button className="ghost" onClick={() => setTrim(trim - 5)} aria-label="내 소리 5ms 늦추기">
@@ -378,6 +417,18 @@ export function EnsembleTab({
             두 기기에서 맞춤 소리를 켜고, 한쪽 귀에는 기준 기기(방장), 다른 쪽 귀에는 내 기기의 이어폰을 꽂아 두 소리가 하나로 들릴 때까지 맞추세요.
           </div>
         )}
+        {host && micOpen && !playing && (
+          <MicCalib
+            members={room!.members}
+            clock={clock}
+            measure={measure}
+            onStart={r.startMeasure}
+            onTrims={r.sendTrims}
+            onClose={() => setMicOpen(false)}
+          />
+        )}
+        {!host && measuring && <div className="updatebar">맞추는 중입니다 — 내 이어폰을 방장 기기의 마이크에 대 주세요.</div>}
+        {!host && !measuring && given && given.ms === trim && <div className="meta">방장이 마이크로 맞춘 값입니다.</div>}
         {blocked && (
           <div className="updatebar">
             이 기기의 소리가 꺼져 있습니다.
