@@ -3,15 +3,16 @@ import { ask, confirmBox } from "../lib/dialog";
 import { api } from "../api";
 import { useMe } from "../lib/me";
 import { useAudioEngine } from "../hooks/useAudioEngine";
-import { barAtTime, barsFromMap } from "../lib/songmap";
+import { barsFromMap } from "../lib/songmap";
 import { clock } from "../lib/time";
-import type { Job, Playlist, ScoreData } from "../types";
-import { Mixer } from "./Mixer";
-import { ScorePages } from "./ScoreView";
+import type { Job, Playlist } from "../types";
+import { PlayView, usePlayLoop } from "./PlayView";
 
 interface Props {
   jobs: Job[];
   onChanged: () => void;
+  /** 이 곡의 송 맵으로 (chords: 코드 고치기를 켠 채) */
+  onOpenMap: (id: string, chords?: boolean) => void;
 }
 
 const LS_SELECTED = "playlist.selected";
@@ -39,13 +40,12 @@ const nameOf = (j: Job) => j.folder ?? j.title_override ?? j.title ?? j.url;
  * 보관함 곡을 순서대로 묶어 연달아 연습한다.
  * 곡마다 따로 저장하는 설정은 없고, 각 곡의 현재 송 맵(활성 버전)을 그대로 쓴다.
  */
-export function PlaylistTab({ jobs, onChanged }: Props) {
+export function PlaylistTab({ jobs, onChanged, onOpenMap }: Props) {
   const { canEdit } = useMe();
   const [lists, setLists] = useState<Playlist[] | null>(null);
   const [selId, setSelId] = useState<string | null>(() => lsGet(LS_SELECTED));
   const [cur, setCur] = useState(0);
   const [autoNext, setAutoNext] = useState(() => lsGet(LS_AUTONEXT) !== "0");
-  const [countIn, setCountIn] = useState(4);
   // 늘어날 때마다 믹서가 새 곡을 재생 버튼 누른 것처럼 시작한다
   const [autoToken, setAutoToken] = useState(0);
   const [hint, setHint] = useState("");
@@ -115,25 +115,13 @@ export function PlaylistTab({ jobs, onChanged }: Props) {
     }, 2000);
     return () => window.clearTimeout(t);
   }, [engine.ready, nextJobId, prefetch]);
-  // 연결된 악보 (곡이 바뀌면 다시 받는다)
-  const [score, setScore] = useState<ScoreData | null>(null);
   const [showScore, setShowScore] = useState(() => lsGet(LS_SHOWSCORE) !== "0");
-  const scoreJob = curJob?.files.some((f) => f.rel === "score.pdf") ? curJob.id : null;
-  // 악보를 바꾸면(같은 곡에 새 PDF) 다시 받는다 — 곡 id 만 보면 예전 악보가 계속 보였다
-  const scoreSig = curJob?.files.find((f) => f.rel === "score.pdf")?.mtime ?? null;
-  useEffect(() => {
-    let alive = true;
-    setScore(null);
-    if (scoreJob) api.score(scoreJob).then((s) => alive && setScore(s)).catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [scoreJob, scoreSig]);
-
+  const duration = curJob?.duration || engine.duration || 0;
   const bars = useMemo(
-    () => (curJob ? barsFromMap((curJob.songmap as never) ?? null, curJob.duration) : []),
-    [curJob],
+    () => (curJob ? barsFromMap((curJob.songmap as never) ?? null, duration) : []),
+    [curJob, duration],
   );
+  const loop = usePlayLoop(engine, bars, duration, curJob?.id ?? null);
 
   /** 서버에 곡 목록을 저장한다. 화면은 먼저 바꾸고, 실패하면 서버 상태로 되돌린다. */
   async function saveItems(next: string[], nextCur = cur) {
@@ -218,6 +206,49 @@ export function PlaylistTab({ jobs, onChanged }: Props) {
 
   if (lists === null) return <div className="empty">불러오는 중…</div>;
 
+  const header = sel && (
+    <div className="actions" style={{ marginTop: 0 }}>
+      <h2 style={{ margin: 0, flex: 1, minWidth: 0 }} className="job-title">
+        {curJob ? nameOf(curJob) : sel.name}
+      </h2>
+      <button className="ghost" onClick={() => jump(nextPlayable(cur, -1), engine.playing)} disabled={nextPlayable(cur, -1) < 0}>
+        ⏮ 이전
+      </button>
+      <button className="ghost" onClick={() => jump(nextPlayable(cur, 1), engine.playing)} disabled={nextPlayable(cur, 1) < 0}>
+        다음 ⏭
+      </button>
+      <label className="check" style={{ margin: 0 }}>
+        <input
+          type="checkbox"
+          checked={autoNext}
+          onChange={(e) => {
+            setAutoNext(e.target.checked);
+            lsSet(LS_AUTONEXT, e.target.checked ? "1" : "0");
+          }}
+        />
+        자동 다음 곡
+      </label>
+      {curJob && (
+        <label className="check" style={{ margin: 0 }}>
+          <input
+            type="checkbox"
+            checked={showScore}
+            onChange={(e) => {
+              setShowScore(e.target.checked);
+              lsSet(LS_SHOWSCORE, e.target.checked ? "1" : "0");
+            }}
+          />
+          악보·마디
+        </label>
+      )}
+      {curJob && (
+        <button className="ghost" onClick={() => onOpenMap(curJob.id)} title="이 곡의 구성표(마디·구간·박자) 편집">
+          송 맵 편집
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div>
       <div className="vertabs">
@@ -243,67 +274,25 @@ export function PlaylistTab({ jobs, onChanged }: Props) {
         <div className="empty">플레이리스트가 없습니다. "+ 새 플레이리스트"로 만들어 보세요.</div>
       ) : (
         <>
-          <div className="panel">
-            <div className="actions" style={{ marginTop: 0 }}>
-              <h2 style={{ margin: 0, flex: 1, minWidth: 0 }} className="job-title">
-                {curJob ? nameOf(curJob) : sel.name}
-              </h2>
-              <button className="ghost" onClick={() => jump(nextPlayable(cur, -1), engine.playing)} disabled={nextPlayable(cur, -1) < 0}>
-                ⏮ 이전
-              </button>
-              <button className="ghost" onClick={() => jump(nextPlayable(cur, 1), engine.playing)} disabled={nextPlayable(cur, 1) < 0}>
-                다음 ⏭
-              </button>
-              <label className="check" style={{ margin: 0 }}>
-                <input
-                  type="checkbox"
-                  checked={autoNext}
-                  onChange={(e) => {
-                    setAutoNext(e.target.checked);
-                    lsSet(LS_AUTONEXT, e.target.checked ? "1" : "0");
-                  }}
-                />
-                자동 다음 곡
-              </label>
-              {score && (
-                <label className="check" style={{ margin: 0 }}>
-                  <input
-                    type="checkbox"
-                    checked={showScore}
-                    onChange={(e) => {
-                      setShowScore(e.target.checked);
-                      lsSet(LS_SHOWSCORE, e.target.checked ? "1" : "0");
-                    }}
-                  />
-                  악보
-                </label>
-              )}
-            </div>
-            {curJob ? (
-              <Mixer
-                engine={engine}
-                bars={bars}
-                jobId={curJob.id}
-              showRate
-                onChanged={onChanged}
-                countIn={countIn}
-                onCountInChange={setCountIn}
-                autoStart={autoToken}
-              />
-            ) : (
+          {curJob ? (
+            <PlayView
+              job={curJob}
+              engine={engine}
+              bars={bars}
+              duration={duration}
+              loop={loop}
+              onChanged={onChanged}
+              autoStart={autoToken}
+              hideSheet={!showScore}
+              onEditChords={() => onOpenMap(curJob.id, true)}
+              header={header}
+            />
+          ) : (
+            <div className="panel">
+              {header}
               <div className="empty">{items.length ? "재생할 수 있는 곡이 없습니다." : "아래에서 보관함 곡을 추가하세요."}</div>
-            )}
-            {curJob && score && showScore && score.measures.length > 0 && (
-              <ScorePages
-                score={score}
-                bar={barAtTime(bars, engine.time)?.bar ?? 1}
-                onPickBar={(b) => {
-                  const t = bars.find((x) => x.bar === b)?.start;
-                  if (t != null) engine.seek(t);
-                }}
-              />
-            )}
-          </div>
+            </div>
+          )}
 
           <div className="actions">
             <h2 style={{ margin: 0 }}>

@@ -4,17 +4,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ask, choose, confirmBox } from "../lib/dialog";
 import { api } from "../api";
 import { useAudioEngine } from "../hooks/useAudioEngine";
-import { sectionAt } from "../lib/sectionColors";
 import { barAtTime, barsFromMap, emptyRange, nearestBar, stepOf } from "../lib/songmap";
 import { ownsVersion, useMe } from "../lib/me";
 import { stemFilesOf } from "../lib/stems";
 import { showTime } from "../lib/time";
 import type { Job, MapPayload, MapRange, MapVersion, ScoreData, SongMap } from "../types";
-import { Mixer, type MixerControl } from "./Mixer";
+import { PlayView, usePlayLoop } from "./PlayView";
 import { ScorePanel } from "./ScoreView";
 import { ScorePdfButton } from "./ScorePdfButton";
 import { PickedSong, SongPicker } from "./SongPicker";
-import { AiScore } from "./AiScore";
 import { NotationEditor } from "./NotationEditor";
 import { TimeInput } from "./TimeInput";
 import { Waveform, type LoopRegion, type WaveMode } from "./Waveform";
@@ -32,17 +30,26 @@ interface Props {
   jobs: Job[];
   onChanged: () => void;
   /** 보관함에서 고른 곡 */
-  pick?: { id: string; n: number } | null;
+  pick?: { id: string; n: number; chords?: boolean } | null;
+  /** '코드 고치기' 로 열고 들어온 것을 처리했음 (탭을 오갈 때마다 다시 켜지지 않게) */
+  onChordsOpened?: () => void;
 }
 
-export function SongMapTab({ jobs, onChanged, pick }: Props) {
+export function SongMapTab({ jobs, onChanged, pick, onChordsOpened }: Props) {
   const me = useMe();
   const { canEdit } = me;
   const done = useMemo(() => jobs.filter((j) => j.status === "done"), [jobs]);
   const [jobId, setJobId] = useState(pick?.id ?? "");
+  // 코드 고치기 판이 열려 있나
+  const [editChords, setEditChords] = useState(false);
   // 보관함에서 곡을 누르면 그 곡으로 (같은 곡을 다시 눌러도 n 이 올라가 다시 반영된다)
   useEffect(() => {
     if (pick) setJobId(pick.id);
+    if (pick?.chords) {
+      setEditChords(true);
+      onChordsOpened?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pick]);
   const job = useMemo(() => done.find((j) => j.id === jobId) ?? null, [done, jobId]);
   // 지금 보고 있는 곡. 응답이 늦게 온 이전 곡의 구성표가 새 곡 화면에 덮이지 않게 한다
@@ -59,9 +66,6 @@ export function SongMapTab({ jobs, onChanged, pick }: Props) {
   // 드럼이 늦게 들어오는 곡은 앞부분이 비어 보여서 원본으로 바꿀 수 있어야 한다.
   const [stem, setStem] = useState("drums");
   const [mode, setMode] = useState<WaveMode>("seek");
-  const [loop, setLoopRegion] = useState<LoopRegion | null>(null);
-  const [countIn, setCountIn] = useState(4);
-  const mixer = useRef<MixerControl | null>(null);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const [addBar, setAddBar] = useState("");
@@ -79,6 +83,8 @@ export function SongMapTab({ jobs, onChanged, pick }: Props) {
 
   // 편집 중인 구성표에서 즉시 마디를 계산한다 (저장 전에도 파형에 반영)
   const bars = useMemo(() => barsFromMap(map, duration), [map, duration]);
+  const playLoop = usePlayLoop(engine, bars, duration, job?.id ?? null);
+  const { mixer, region: loop, setRegion: setLoopRegion } = playLoop;
 
   /**
    * fromBar~toBar 구간을 연습할 반복 범위: 2마디 전부터 다음 구간 첫 마디 끝까지
@@ -113,7 +119,6 @@ export function SongMapTab({ jobs, onChanged, pick }: Props) {
   useEffect(() => {
     setPayload(null);
     setMap(null);
-    setLoopRegion(null);
     if (!jobId) return;
     load(jobId).catch((e) => setMsg(e.message));
   }, [jobId, load]);
@@ -136,10 +141,6 @@ export function SongMapTab({ jobs, onChanged, pick }: Props) {
       alive = false;
     };
   }, [jobId, stem]);
-
-  // engine 객체는 렌더마다 새로 만들어지므로 안정적인 setLoop 만 의존성에 둔다
-  const setLoopFn = engine.setLoop;
-  useEffect(() => setLoopFn(loop), [loop, setLoopFn]);
 
   const versions: MapVersion[] = payload?.versions ?? [];
   const active = payload?.active ?? null;
@@ -461,168 +462,167 @@ export function SongMapTab({ jobs, onChanged, pick }: Props) {
     <div>
       {!job ? (
         <SongPicker jobs={jobs} title="송 맵 — 곡 고르기" onPick={setJobId} />
-      ) : (
+      ) : !map ? (
         <div className="panel">
           <PickedSong job={job} onBack={() => setJobId("")} />
-          <AiScore job={job} onChanged={() => { onChanged(); void load(job.id); }} />
-          {payload && (
-            <div className="meta">
-              길이 {showTime(duration)} · {bars.length}마디
-              {payload.octave_note ? ` · ${payload.octave_note}` : ""}
-              {payload.raw_bpm ? ` (검출 원본 ${payload.raw_bpm})` : ""}
-            </div>
-          )}
+          {msg && <div className="meta">{msg}</div>}
         </div>
-      )}
+      ) : null}
 
       {job && map && (
         <>
-          <div className="panel">
-            <div className="modebar">
-              {(
-                [
-                  ["seek", "이동"],
-                  ["tap", "첫박 찍기"],
-                  ["drag", "마디 끌기"],
-                  ["loop", "구간 반복"],
-                ] as [WaveMode, string][]
-              ).map(([m, label]) => (
-                <button
-                  key={m}
-                  className={`ghost${mode === m ? " on" : ""}`}
-                  onClick={() => setMode(m)}
-                >
-                  {label}
-                </button>
-              ))}
-              <span className="meta">|</span>
-              <span className="meta">파형</span>
-              <select
-                style={{ width: 104 }}
-                value={stem}
-                onChange={(e) => setStem(e.target.value)}
-                title="파형에 그릴 트랙"
-              >
-                {stems.map((k) => (
-                  <option key={k} value={k}>
-                    {STEM_LABEL[k] ?? k}
-                  </option>
-                ))}
-              </select>
-              <span style={{ flex: 1 }} />
-              {loop && (
-                <button className="ghost" onClick={() => setLoopRegion(null)}>
-                  반복 해제 ({showTime(loop.start)}~{showTime(loop.end)})
-                </button>
-              )}
-            </div>
-
-            {/* key 로 곡마다 새로 만든다 — 안 그러면 이전 곡에서 확대한 보기 창이 남아
-                짧은 곡으로 바꿨을 때 끝을 지난 빈 구간을 보게 된다 */}
-            <Waveform
-              key={job.id}
-              stemLabel={STEM_LABEL[stem] ?? stem}
-              peaks={peaks}
-              duration={duration}
-              currentTime={engine.time}
-              playing={engine.playing}
-              bars={bars}
-              loop={loop}
-              mode={mode}
-              onSeek={engine.seek}
-              onTapDownbeat={tapDownbeat}
-              onDragBar={dragBar}
-              onLoopChange={setLoopRegion}
-            />
-
-            <Mixer
-              engine={engine}
-              bars={bars}
-              jobId={job.id}
-              onChanged={onChanged}
-              showRate
-              loopButton={{
-                on: !!loop,
-                region: loop,
-                title: loop
-                  ? `반복 해제 (${showTime(loop.start)}~${showTime(loop.end)})`
-                  : "지금 재생 위치가 속한 구간(같은 이름이 이어지는 마디들)을 반복합니다",
-                onToggle: () => {
-                  if (loop) return setLoopRegion(null);
-                  const s = sectionAt(bars, engine.time, duration);
-                  const lp = s && loopFor(s.fromBar, s.toBar);
-                  if (!s || !lp) return;
-                  setLoopRegion({ start: lp.start, end: lp.end });
-                  setMsg(`${s.name || `${s.fromBar}마디`} 반복 — ${lp.fromBar}~${lp.toBar}마디`);
-                },
-              }}
-              control={mixer}
-              countIn={countIn}
-              onCountInChange={setCountIn}
-            />
-          </div>
-
-          {/* 악보: 지금 마디부터 8마디. 마디를 누르면 그 마디로 이동 */}
-          <ScorePanel
-            jobId={job.id}
-            onScore={setScoreData}
-            hideSheet={editorOpen && sheetEdit}
-            onLibrary={onChanged}
-            bar={barAtTime(bars, engine.time)?.bar ?? 1}
-            onPickBar={(b) => {
-              const t = bars.find((x) => x.bar === b)?.start;
-              if (t != null) engine.seek(t);
+          {/* 재생 화면은 재생·플레이리스트와 같은 것. 송 맵 도구(파형·악보 관리·편집)만 끼워 넣는다 */}
+          <PlayView
+            job={job}
+            engine={engine}
+            bars={bars}
+            duration={duration}
+            loop={playLoop}
+            onChanged={onChanged}
+            onAiDone={() => {
+              onChanged();
+              void load(job.id);
             }}
-          >
-            <button
-              className="ghost"
-              disabled={busy || !canEdit || !scoreData?.marks.length}
-              onClick={() => void buildFromScore()}
-              title={
-                !scoreData
-                  ? "먼저 이 곡의 악보 PDF 를 올려 주세요."
-                  : !scoreData.marks.length
-                    ? "악보에서 구간 표시(Intro·A·サビ 같은 상자)를 찾지 못했습니다. 송 맵을 직접 만들어 주세요."
-                    : busy
-                      ? "다른 작업이 끝나길 기다리는 중입니다."
-                      : `악보의 구간 ${scoreData.marks.length}개로 송 맵을 만들어 새 버전에 저장합니다.`
-              }
-            >
-              악보로 송 맵 만들기
-            </button>
-            <ScorePdfButton jobId={job.id} name={job.folder ?? job.title ?? "악보"} />
-            {!(editorOpen && sheetEdit) && (
-              <button className={`ghost${editorOpen ? " on" : ""}`} onClick={() => setEditorOpen((v) => !v)}
-                title={sheetEdit ? "이 악보에서 바로 마디를 고칩니다" : "음표 악보 편집 창 열기/닫기"}>
-                ✏ 악보 편집
-              </button>
-            )}
-          </ScorePanel>
+            inMap
+            arrows={!editorOpen}
+            editChords={editChords}
+            onEditChords={(on) => {
+              setEditChords(on);
+              if (on) setEditorOpen(false);
+            }}
+            header={
+              <>
+                <PickedSong job={job} onBack={() => setJobId("")} />
+                {payload && (
+                  <div className="meta">
+                    길이 {showTime(duration)} · {bars.length}마디
+                    {payload.octave_note ? ` · ${payload.octave_note}` : ""}
+                    {payload.raw_bpm ? ` (검출 원본 ${payload.raw_bpm})` : ""}
+                  </div>
+                )}
+              </>
+            }
+            tools={
+              <div className="panel">
+                <div className="modebar">
+                  {(
+                    [
+                      ["seek", "이동"],
+                      ["tap", "첫박 찍기"],
+                      ["drag", "마디 끌기"],
+                      ["loop", "구간 반복"],
+                    ] as [WaveMode, string][]
+                  ).map(([m, label]) => (
+                    <button
+                      key={m}
+                      className={`ghost${mode === m ? " on" : ""}`}
+                      onClick={() => setMode(m)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  <span className="meta">|</span>
+                  <span className="meta">파형</span>
+                  <select
+                    style={{ width: 104 }}
+                    value={stem}
+                    onChange={(e) => setStem(e.target.value)}
+                    title="파형에 그릴 트랙"
+                  >
+                    {stems.map((k) => (
+                      <option key={k} value={k}>
+                        {STEM_LABEL[k] ?? k}
+                      </option>
+                    ))}
+                  </select>
+                  <span style={{ flex: 1 }} />
+                  {loop && (
+                    <button className="ghost" onClick={() => setLoopRegion(null)}>
+                      반복 해제 ({showTime(loop.start)}~{showTime(loop.end)})
+                    </button>
+                  )}
+                </div>
 
-          {/* 악보가 있으면: 악보 칸 자리에서 바로 편집 (같은 악보를 두 번 그리지 않는다) */}
-          {editorOpen && sheetEdit && (
-            <NotationEditor
-              inline
-              onDone={() => setEditorOpen(false)}
-              job={job}
-              score={scoreData}
-              bars={bars}
-              bar={barAtTime(bars, engine.time)?.bar ?? 1}
-              map={map}
-              onSeek={(b) => {
-                const t = bars.find((x) => x.bar === b)?.start;
-                if (t != null) engine.seek(t);
-              }}
-              onPlayFrom={(b) => {
-                const t = bars.find((x) => x.bar === b)?.start;
-                if (t != null) mixer.current?.playFrom(t, loop);
-              }}
-              onApplyMap={(m) => {
-                setMap(m);
-                setMsg("악보의 박자·구간으로 송 맵을 바꿨습니다 — 아래 구성표에서 확인하고 저장하세요.");
-              }}
-            />
-          )}
+                {/* key 로 곡마다 새로 만든다 — 안 그러면 이전 곡에서 확대한 보기 창이 남아
+                    짧은 곡으로 바꿨을 때 끝을 지난 빈 구간을 보게 된다 */}
+                <Waveform
+                  key={job.id}
+                  stemLabel={STEM_LABEL[stem] ?? stem}
+                  peaks={peaks}
+                  duration={duration}
+                  currentTime={engine.time}
+                  playing={engine.playing}
+                  bars={bars}
+                  loop={loop}
+                  mode={mode}
+                  onSeek={engine.seek}
+                  onTapDownbeat={tapDownbeat}
+                  onDragBar={dragBar}
+                  onLoopChange={setLoopRegion}
+                />
+              </div>
+            }
+            sheetTools={
+              <ScorePanel
+                jobId={job.id}
+                onScore={setScoreData}
+                onLibrary={onChanged}
+              >
+                <button
+                  className="ghost"
+                  disabled={busy || !canEdit || !scoreData?.marks.length}
+                  onClick={() => void buildFromScore()}
+                  title={
+                    !scoreData
+                      ? "먼저 이 곡의 악보 PDF 를 올려 주세요."
+                      : !scoreData.marks.length
+                        ? "악보에서 구간 표시(Intro·A·サビ 같은 상자)를 찾지 못했습니다. 송 맵을 직접 만들어 주세요."
+                        : busy
+                          ? "다른 작업이 끝나길 기다리는 중입니다."
+                          : `악보의 구간 ${scoreData.marks.length}개로 송 맵을 만들어 새 버전에 저장합니다.`
+                  }
+                >
+                  악보로 송 맵 만들기
+                </button>
+                <ScorePdfButton jobId={job.id} name={job.folder ?? job.title ?? "악보"} />
+                {!(editorOpen && sheetEdit) && (
+                  <button className={`ghost${editorOpen ? " on" : ""}`} onClick={() => {
+                    setEditorOpen((v) => !v);
+                    setEditChords(false);
+                  }}
+                    title={sheetEdit ? "이 악보에서 바로 마디를 고칩니다" : "음표 악보 편집 창 열기/닫기"}>
+                    ✏ 악보 편집
+                  </button>
+                )}
+              </ScorePanel>
+            }
+            sheet={
+              // 악보가 있으면 악보 자리에서 바로 편집 (같은 악보를 두 번 그리지 않는다)
+              editorOpen && sheetEdit ? (
+                <NotationEditor
+                  inline
+                  onDone={() => setEditorOpen(false)}
+                  job={job}
+                  score={scoreData}
+                  bars={bars}
+                  bar={barAtTime(bars, engine.time)?.bar ?? 1}
+                  map={map}
+                  onSeek={(b) => {
+                    const t = bars.find((x) => x.bar === b)?.start;
+                    if (t != null) engine.seek(t);
+                  }}
+                  onPlayFrom={(b) => {
+                    const t = bars.find((x) => x.bar === b)?.start;
+                    if (t != null) mixer.current?.playFrom(t, loop);
+                  }}
+                  onApplyMap={(m) => {
+                    setMap(m);
+                    setMsg("악보의 박자·구간으로 송 맵을 바꿨습니다 — 아래 구성표에서 확인하고 저장하세요.");
+                  }}
+                />
+              ) : undefined
+            }
+          />
 
           {/* 악보가 없으면: 음표 악보 편집 — 필요할 때만 떠 있는 창으로 (재생 막대 위) */}
           {editorOpen && !sheetEdit &&

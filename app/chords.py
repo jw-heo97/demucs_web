@@ -96,28 +96,6 @@ def slots(bars: list[dict], duration: float) -> list[tuple[int, float, float]]:
     return out
 
 
-def by_bar(segs: list[dict], bars: list[dict], duration: float) -> dict[str, list[str]]:
-    """지금 송 맵의 마디마다 코드 1~2개. 앞뒤 반 마디가 같으면 하나로 합친다."""
-    out: dict[str, list[str]] = {}
-    segs = sorted(segs, key=lambda s: s["s"])
-    k = 0
-    for bar, a, z in slots(bars, duration):
-        while k < len(segs) and segs[k]["e"] <= a:
-            k += 1
-        best, name = 0.0, ""
-        i = k
-        while i < len(segs) and segs[i]["s"] < z:
-            o = min(z, segs[i]["e"]) - max(a, segs[i]["s"])
-            if o > best:
-                best, name = o, segs[i]["c"]
-            i += 1
-        out.setdefault(str(bar), []).append(name if best >= (z - a) * 0.3 else "")
-    for key, v in out.items():
-        if len(v) == 2 and v[0] == v[1]:
-            out[key] = v[:1]
-    return {key: v for key, v in out.items() if any(v)}
-
-
 def _cut(segs: list[dict], a: float, z: float) -> list[dict]:
     """[a, z) 를 비운다."""
     out = []
@@ -143,20 +121,23 @@ def clean_name(c: object) -> str:
     return s
 
 
-def edit(d: Path, bars: list[dict], duration: float, bar: int, names: list) -> None:
-    """한 마디를 고친다. names 는 [](비움) · [마디 전체] · [앞 반, 뒤 반]."""
-    if not isinstance(names, list) or len(names) > 2:
-        raise ChordError("한 마디에 코드는 2개까지입니다.")
-    names = [clean_name(c) for c in names] or [""]
-    sl = [(a, z) for b, a, z in slots(bars, duration) if b == bar]
-    if not sl:
-        raise ChordError("송 맵에 없는 마디입니다.")
-    if len(names) == 2 and len(sl) == 1:
-        raise ChordError("이 마디는 짧아서 코드를 하나만 넣을 수 있습니다.")
+def edit(d: Path, items: object, duration: float) -> None:
+    """[{s, e, c}] — 그 시간대의 코드를 바꾼다 (c 가 비면 코드 없음). 사람이 고친 것으로 남는다."""
+    if not isinstance(items, list) or not 1 <= len(items) <= 8:
+        raise ChordError("고칠 자리가 올바르지 않습니다.")
+    new = []
+    for it in items:
+        try:
+            a, z = float(it["s"]), float(it["e"])
+        except (TypeError, KeyError, ValueError) as e:
+            raise ChordError("고칠 자리가 올바르지 않습니다.") from e
+        if not (math.isfinite(a) and math.isfinite(z)) or not (0 <= a < z <= duration + 1) or not 0.05 <= z - a <= 60:
+            raise ChordError("고칠 자리가 곡 범위를 벗어났습니다.")
+        new.append({"s": round(a, 4), "e": round(z, 4), "c": clean_name(it.get("c")), "edited": True})
     with _lock:
-        segs = _cut((load(d) or {}).get("segs", []), sl[0][0], sl[-1][1])
-        for i, (a, z) in enumerate(sl):
-            segs.append({"s": round(a, 4), "e": round(z, 4), "c": names[min(i, len(names) - 1)], "edited": True})
+        segs = (load(d) or {}).get("segs", [])
+        for n in new:
+            segs = _cut(segs, n["s"], n["e"]) + [n]
         _save(d, segs)
 
 

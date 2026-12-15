@@ -439,9 +439,10 @@ export function Waveform({
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (!duration) return;
-    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+    // ← → 만 누르면 한 마디씩 (PlayView 가 처리). Shift 를 같이 누르면 보이는 폭의 1/4 씩
+    if (e.shiftKey && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
       e.preventDefault();
-      const d = (e.shiftKey ? span / 4 : span / 40) * (e.key === "ArrowRight" ? 1 : -1);
+      const d = (span / 4) * (e.key === "ArrowRight" ? 1 : -1);
       onSeek(Math.max(0, Math.min(duration, currentTime + d)));
     } else if (e.key === "+" || e.key === "=") {
       e.preventDefault();

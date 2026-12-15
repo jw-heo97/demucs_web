@@ -169,14 +169,20 @@ export interface ScoreItem {
   measures: number;
   active: boolean;
 }
-/** 마디별 코드 */
+/** 코드 하나가 이어지는 시간대 (초) */
+export interface ChordSeg {
+  s: number;
+  e: number;
+  c: string;
+  edited?: boolean;
+}
+
+/** 곡의 코드 */
 export interface ChordDoc {
   status: "idle" | "running" | "error";
   error: string | null;
-  /** 찾아 둔 코드가 있는가 */
-  found: boolean;
-  /** 마디 번호 → [마디 전체] 또는 [앞 반, 뒤 반] */
-  bars: Record<string, string[]>;
+  /** 시간대별 코드 (c "" = 없음). 아직 찾은 적 없으면 null. 마디에 나누는 것은 lib/chords */
+  segs: ChordSeg[] | null;
 }
 
 export interface ScoreList {
