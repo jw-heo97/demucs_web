@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BASE } from "../api";
+import type { Measure } from "../lib/micCalib";
 import { ServerClock, deviceLabel, type RoomState, type Transport } from "../lib/ensemble";
 
 const SS_ID = "ensemble.id";
@@ -39,6 +40,9 @@ export function useRoom() {
   /** 같은 창을 복제해 다른 곳에서 열었다 — 서로 밀어내지 않게 다시 붙지 않는다 */
   const [replaced, setReplaced] = useState(false);
   const [retry, setRetry] = useState(0);
+  /** 마이크로 맞추기: 지금 차례로 소리를 내는 약속 / 방장이 재서 보내 준 맞춤값 */
+  const [measure, setMeasure] = useState<Measure | null>(null);
+  const [given, setGiven] = useState<{ ms: number } | null>(null);
   const clock = useRef(new ServerClock()).current;
   const wsRef = useRef<WebSocket | null>(null);
 
@@ -78,7 +82,9 @@ export function useRoom() {
           if (r && r.me === null && ss(SS_JOINED)) return;
           setRoom(r);
           setLoaded(true);
-        } else if (m.t === "error") setError(m.detail);
+        } else if (m.t === "measure") setMeasure({ at: m.at, order: m.order });
+        else if (m.t === "trim") setGiven({ ms: m.ms });
+        else if (m.t === "error") setError(m.detail);
       };
       ws.onclose = (e) => {
         window.clearInterval(pinger);
@@ -133,6 +139,11 @@ export function useRoom() {
       send({ t: "leave" });
     },
     close: () => send({ t: "close" }),
+    measure,
+    given,
+    endMeasure: useCallback(() => setMeasure(null), []),
+    startMeasure: () => send({ t: "measure" }),
+    sendTrims: (trims: Record<number, number>) => send({ t: "trims", trims }),
     take: () => send({ t: "take" }),
     /** 방의 상태를 바꾼다 (방장만). 내 화면은 서버를 기다리지 않고 먼저 바꾼다 */
     set: (transport: Transport) => {
