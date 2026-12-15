@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { api } from "../api";
 import { choose, confirmBox } from "../lib/dialog";
 import { useDrumPreview } from "../hooks/useDrumPreview";
+import type { useAudioEngine } from "../hooks/useAudioEngine";
 import { useMe } from "../lib/me";
 import {
   LANES,
@@ -57,7 +58,10 @@ export function NotationEditor({
   score,
   inline,
   onDone,
+  engine,
 }: {
+  /** 이 곡의 재생 엔진 (미리 듣기를 곡과 같이 할 때) */
+  engine: ReturnType<typeof useAudioEngine>;
   job: Job;
   /** 악보 칸 자리에서 바로 편집 (악보 편집 단추로 열 때) — 열리자마자 편집 모드 */
   inline?: boolean;
@@ -298,6 +302,10 @@ export function NotationEditor({
 
   // ---- 드럼 소리로 미리 듣기: 고른 마디들을 되풀이 ----
   const [speed, setSpeed] = useState(1);
+  // 곡에서 드럼만 끄고 같이 듣기 — 드럼 스템이 따로 있고 송 맵이 있어야 한다
+  const canSong = engine.tracks.some((t) => t.key === "drums") && engine.tracks.length > 1 && bars.length > 0;
+  const [withSong, setWithSong] = useState(() => localStorage.getItem("notation.withSong") === "1");
+  const song = canSong && withSong;
   const [hitSound, setHitSound] = useState(() => localStorage.getItem("notation.hitSound") !== "0");
   const grid = useRef<HTMLDivElement | null>(null);
   // 들을 범위: 끌어 고른 마디들, 아니면 띄운 마디 전부
@@ -306,7 +314,10 @@ export function NotationEditor({
   const hearTo = ranged ? sel!.to : top + shown.length - 1;
   const preview = useDrumPreview({
     measures: sel && nt ? nt.measures.slice(hearFrom - 1, hearTo) : [],
-    bpm: (i) => (bars[hearFrom - 1 + i]?.bpm || map?.bpm || nt?.tempo || 120) * speed,
+    bpm: (i) => (bars[hearFrom - 1 + i]?.bpm || map?.bpm || nt?.tempo || 120),
+    speed,
+    song: song && bars[hearTo - 1] ? { engine, startOf: (i) => bars[Math.min(bars.length, hearFrom + i) - 1].start } : null,
+    releaseRate: engine.setRate,
     // 매 화면마다 편집기를 다시 그리지 않게 지금 칸 표시만 직접 바꾼다
     onTick: (at) => {
       const now = at ? grid.current?.querySelector(`[data-m="${hearFrom + at.i}"]`) : null;
@@ -324,7 +335,7 @@ export function NotationEditor({
     if (previewOn) preview.start();
     else preview.stop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewOn, hearFrom, hearTo, speed]);
+  }, [previewOn, hearFrom, hearTo, speed, song]);
 
   // 키보드: ← → 마디 이동, Ctrl+Z / Ctrl+Y
   useEffect(() => {
@@ -668,7 +679,7 @@ export function NotationEditor({
               onClick={() => (preview.playing ? preview.stop() : preview.start())}
               title="고른(띄운) 마디의 칸을 드럼 소리로 되풀이해 들려줍니다. 듣는 동안 고치면 바로 바뀝니다"
             >
-              {preview.playing ? "■ 멈추기" : "🥁 미리 듣기"}
+              {preview.waiting ? "■ 준비 중…" : preview.playing ? "■ 멈추기" : "🥁 미리 듣기"}
             </button>
             <label className="inline">
               <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))} aria-label="미리 듣기 빠르기">
@@ -677,7 +688,22 @@ export function NotationEditor({
                 ))}
               </select>
             </label>
-            <button className="ghost" onClick={() => onPlayFrom(n)} title="곡을 이 마디부터 재생 (예비박)">▶ 여기서 재생</button>
+            <label className="inline" title={canSong ? undefined : "드럼 스템과 송 맵이 있는 곡에서 쓸 수 있습니다"}>
+              <select
+                value={song ? "song" : "drums"}
+                disabled={!canSong}
+                aria-label="미리 듣기 소리"
+                onChange={(e) => {
+                  setWithSong(e.target.value === "song");
+                  localStorage.setItem("notation.withSong", e.target.value === "song" ? "1" : "0");
+                }}
+              >
+                <option value="drums">악보 드럼만</option>
+                <option value="song">곡 (드럼 빼고) + 악보 드럼</option>
+              </select>
+            </label>
+            {preview.err && <span className="err">{preview.err}</span>}
+            <button className="ghost" onClick={() => { preview.stop(); onPlayFrom(n); }} title="곡을 이 마디부터 재생 (예비박)">▶ 여기서 재생</button>
             <span style={{ flex: 1 }} />
             <button className="ghost" onClick={() => setDraw(drawRange(sel!, false))} title="펜으로 그려서 AI 가 읽기 (고른 마디들)">
               {sel!.to > sel!.from ? `✍ 그리기 (${Math.min(8, sel!.to - sel!.from + 1)}마디)` : "✍ 이 마디"}

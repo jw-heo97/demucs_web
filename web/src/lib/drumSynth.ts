@@ -120,9 +120,9 @@ export class DrumKit {
   private out: GainNode;
   private open: { g: GainNode; at: number } | null = null;
 
-  constructor(private ctx: BaseAudioContext) {
+  constructor(private ctx: BaseAudioContext, vol = 1) {
     this.out = ctx.createGain();
-    this.out.gain.value = 0.8;
+    this.out.gain.value = 0.8 * vol;
     this.out.connect(metroOut(ctx));
   }
 

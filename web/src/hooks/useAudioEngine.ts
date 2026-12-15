@@ -229,12 +229,19 @@ export function useAudioEngine(job: Job | null, opts: EngineOptions = {}) {
   // 곡이 끝났을 때 (트랙을 불러올 때 정해진다 — 재생기가 나중에 만들어져도 같은 처리를 쓰게)
   const endedRef = useRef<() => void>(() => {});
   /** 트랙 i 가 지금 들리는지(음소거·솔로 반영)와 볼륨. 가상 트랙(메트로놈)도 같은 규칙. */
+  /**
+   * 악보 미리 듣기가 곡을 잠깐 빌려 쓰는 동안 끄는 트랙 (드럼). 사용자의 음소거·솔로는 그대로 두고,
+   * 구간 반복도 쉰다 — 되풀이는 미리 듣기가 한다.
+   */
+  const [hush, setHush] = useState<string | null>(null);
+  const hushRef = useRef(hush);
+  hushRef.current = hush;
   const mixOf = useCallback(
     (i: number) => {
       const anySolo = solo.some(Boolean);
-      return { on: anySolo ? !!solo[i] : !muted[i], vol: vol[i] ?? 1 };
+      return { on: (anySolo ? !!solo[i] : !muted[i]) && (!hush || tracks[i]?.key !== hush), vol: vol[i] ?? 1 };
     },
-    [muted, solo, vol],
+    [muted, solo, vol, hush, tracks],
   );
   // 재생기가 '지금 설정' 을 읽는 곳 (콜백들이 첫 렌더 것을 쥐고 있어도 최신 값을 보게)
   const mixOfLatest = useRef(mixOf);
@@ -490,7 +497,7 @@ export function useAudioEngine(job: Job | null, opts: EngineOptions = {}) {
         }
         if (playing && !as[0].paused) {
           lastTime.current = Math.max(0, t);
-          const lp = loopRef.current;
+          const lp = hushRef.current ? null : loopRef.current;
           if (lp && t >= lp.end) {
             const onEnd = loopEndRef.current;
             if (onEnd) {
@@ -627,6 +634,7 @@ export function useAudioEngine(job: Job | null, opts: EngineOptions = {}) {
     toggleMute,
     toggleSolo,
     setMix,
+    setHush,
     setVolume,
     audibleIndexes,
     mixOf,
