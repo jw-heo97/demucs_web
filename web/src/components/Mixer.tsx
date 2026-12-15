@@ -7,7 +7,7 @@ import { OFFSET_LIMIT, useClickOffset, useLiveMetronome, useSubdiv } from "../ho
 import { useSectionVoice } from "../hooks/useSectionVoice";
 import { audioCtx, metroOut, scheduleClick, type ClickHandle } from "../lib/audioCtx";
 import type { Bar } from "../types";
-import { barAtTime, stepOf } from "../lib/songmap";
+import { atSongStart, barAtTime, countInLead, nextBeatAfter, stepOf } from "../lib/songmap";
 import { clock } from "../lib/time";
 
 type Engine = ReturnType<typeof useAudioEngine>;
@@ -18,6 +18,17 @@ type Region = { start: number; end: number };
 export interface MixerControl {
   /** pos 에서 예비박부터 재생한다(재생 중이었으면 멈추고 다시). loop 를 주면 그 반복 시작에서. */
   playFrom: (pos: number, loop?: Region | null) => void;
+  /** 합주: pos 가 AudioContext 시각 when 에 소리 나게 건다 (clicks 박의 예비박과 함께). 트랙이 준비돼 있어야 한다 */
+  schedule: (pos: number, when: number, clicks: number, rate: number) => void;
+  /** 합주: 예비박과 음악을 멈춘다 */
+  halt: () => void;
+}
+
+/** 합주 중에는 ▶·멈춤을 여기서 바로 하지 않고 방으로 보낸다 — 방의 상태가 돌아오면 모든 기기가 같이 움직인다 */
+export interface Conduct {
+  /** 방을 연 사람인가. 아니면 조작 버튼을 막는다 (음소거·볼륨은 각자) */
+  canControl: boolean;
+  onPlay: (opts: { force?: boolean; from?: number; loop?: Region | null }) => void;
 }
 
 /** 반복 구간 끝에서 반복 시작으로 돌아와 예비박을 시작하기 전 쉬는 시간(초) */
@@ -52,6 +63,7 @@ interface Props {
    * 플레이리스트가 다음 곡으로 넘어갈 때 쓴다.
    */
   autoStart?: number;
+  conduct?: Conduct;
 }
 
 /**
@@ -60,7 +72,8 @@ interface Props {
  * 예비박은 파일에 굽지 않고 Web Audio 로 즉석에서 만든다. 파일에 넣으려면 모든 스템 앞에
  * 같은 길이의 무음을 붙여 전부 재인코딩해야 하고, 곡 중간부터 연습할 때는 쓸 수 없다.
  */
-export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, control, countIn, onCountInChange, autoStart }: Props) {
+export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, control, countIn, onCountInChange, autoStart, conduct }: Props) {
+  const locked = !!conduct && !conduct.canControl;
   const { tracks, playing, time, duration, rate, muted, solo, vol } = engine;
   // 준비(받기·풀기)를 기다리는 사이 다른 곡으로 옮겼으면 그 재생 요청은 조용히 버린다 — 안 그러면
   // 지난 곡의 실패("준비하지 못했습니다")가 새 곡 화면에 떴다
@@ -199,6 +212,7 @@ export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, co
   // 들어갈 준비를 할 틈이 없다. 쉬는 동안 ▶/❚❚ 를 누르면 반복을 멈춘다.
   const loopGap = useRef(0);
   loopEndFn.current = (lp) => {
+    if (conduct) return; // 합주: 다음 바퀴는 방의 시계가 정한다
     engine.seek(lp.start);
     loopGap.current = window.setTimeout(() => {
       loopGap.current = 0;
@@ -274,8 +288,8 @@ export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, co
   // 곡이 바뀌면 원곡 속도로 (목표 BPM 은 곡마다 다르다)
   const setRate = engine.setRate;
   useEffect(() => {
-    if (showRate) setRate(1);
-  }, [jobId, showRate, setRate]);
+    if (showRate && !conduct) setRate(1); // 합주의 속도는 방이 정한다
+  }, [jobId, showRate, setRate, !conduct]);
 
   // 곡이 바뀌면 진행 중이던 예비박을 버린다 (안 그러면 타이머가 새 곡을 엉뚱한 위치에서 튼다)
   useEffect(() => cancelCount(), [jobId]);
@@ -354,7 +368,18 @@ export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, co
     if (b) seekTo(b.start);
   };
 
-  if (control) control.current = { playFrom: (pos, loop) => void handlePlay({ force: true, from: pos, loop }) };
+  if (control)
+    control.current = {
+      playFrom: (pos, loop) => void handlePlay({ force: true, from: pos, loop }),
+      schedule: (pos, when, clicks, r) => {
+        cancelCount();
+        scheduleStart(audioCtx(), pos, when, clicks, r);
+      },
+      halt: () => {
+        cancelCount();
+        engine.pause();
+      },
+    };
 
   /**
    * force: 재생 중이어도 멈추지 않고 처음부터 다시 시작하며, 위치와 상관없이 예비박을 넣는다.
@@ -371,6 +396,11 @@ export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, co
       void audioCtx().resume();
     } catch {
       /* Web Audio 미지원 — 음악만 재생된다 */
+    }
+    if (conduct) {
+      voice.prime();
+      conduct.onPlay(opts);
+      return;
     }
     if (loopGap.current) {
       // 반복 사이 쉬는 중에 누르면 반복을 멈춘다
@@ -406,10 +436,6 @@ export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, co
       setHint("재생할 트랙을 준비하지 못했습니다. 기기에 저장을 다시 시도해 주세요.");
       return;
     }
-    const b = barAtTime(bars, pos) ?? bars[0];
-    const stepRaw = b ? stepOf(b.bpm, b.beat_unit) : 0.5;
-    const step = stepRaw / (rate || 1);
-
     let ctx: AudioContext;
     try {
       ctx = audioCtx();
@@ -425,13 +451,10 @@ export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, co
     // 다음 박자가 예비박 전체 길이보다 멀리 있으면(드럼이 늦게 들어오는 인트로) 음악을
     // 먼저 시작하고 클릭을 인트로 위에 얹는다. 예전처럼 시작 시각을 '지금'으로 잘라내면
     // 클릭이 끝나고도 1마디 1박이 한참 뒤에 와서 예비박의 의미가 없어진다.
-    const nextBeat = nextBeatAfter(bars, pos);
     // 클릭 지연 보정: 예비박도 실시간 메트로놈과 같은 만큼 옮긴다. 앞당기면 그만큼 여유를 더 둔다.
     const off = clickOffset / 1000;
     const margin = 0.15 + Math.max(0, -off);
-    const toBeat = (nextBeat - pos) / (rate || 1); // 재생 속도를 반영한 실제 시간
-    const tBeat = ctx.currentTime + margin + Math.max(countIn * step, toBeat);
-    scheduleStart(ctx, pos, tBeat - toBeat, countIn, rate || 1);
+    scheduleStart(ctx, pos, ctx.currentTime + margin + countInLead(bars, pos, countIn, rate || 1), countIn, rate || 1);
   }
 
   /**
@@ -499,13 +522,14 @@ export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, co
   return (
     <div className="mixer">
       <div className="transport" ref={transportRef}>
-        <button className="playbtn" onClick={() => void handlePlay()}>
+        <button className="playbtn" onClick={() => void handlePlay()} disabled={locked}>
           {engine.preparing ? "…" : counting ? counting : autoPending ? "…" : playing ? "❚❚" : "▶"}
         </button>
         {loopButton && (
           <button
             className={`ghost${loopButton.on ? " on" : ""}`}
             onClick={loopButton.onToggle}
+            disabled={locked}
             title={loopButton.title}
           >
             구간 반복
@@ -517,14 +541,15 @@ export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, co
           min={0}
           max={1000}
           value={Math.round(pct)}
+          disabled={locked}
           onChange={(e) => duration && seekTo((Number(e.target.value) / 1000) * duration)}
         />
         <span className="time">
           {clock(time)} / {clock(duration)}
         </span>
-        {bars.length > 0 && <BarJump cur={cur?.bar ?? 0} last={lastBar} onGo={gotoBar} />}
+        {bars.length > 0 && <BarJump cur={cur?.bar ?? 0} last={lastBar} onGo={gotoBar} disabled={locked} />}
         {showRate && bars[0]?.bpm ? (
-          <BpmControl base={bars[0].bpm} rate={rate} onRate={setRateShared} />
+          <BpmControl base={bars[0].bpm} rate={rate} onRate={setRateShared} disabled={locked} />
         ) : null}
         {hint && <span className="err">{hint}</span>}
         {engine.preparing && (
@@ -539,6 +564,7 @@ export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, co
         <select
           style={{ width: 128 }}
           value={String(countIn)}
+          disabled={locked}
           onChange={(e) => onCountInChange(Number(e.target.value))}
         >
           <option value="0">예비박 없음</option>
@@ -647,7 +673,7 @@ export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, co
             </button>
           </>
         )}
-        {canEdit && (
+        {canEdit && !conduct && (
           <>
             <input
               ref={fileRef}
@@ -693,11 +719,11 @@ export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, co
       {/* 재생 줄이 화면 밖(위)으로 나가면 아래에 붙는 미니 바 — 긴 구성표·악보를 보면서 재생/멈춤 */}
       {transportHidden && tracks.length > 0 && (
         <div className="minibar">
-          <button className="playbtn" onClick={() => void handlePlay()}>
+          <button className="playbtn" onClick={() => void handlePlay()} disabled={locked}>
             {engine.preparing ? "…" : counting ? counting : autoPending ? "…" : playing ? "❚❚" : "▶"}
           </button>
           {bars.length > 0 ? (
-            <BarJump cur={cur?.bar ?? 0} last={lastBar} onGo={gotoBar} name={cur?.name} />
+            <BarJump cur={cur?.bar ?? 0} last={lastBar} onGo={gotoBar} name={cur?.name} disabled={locked} />
           ) : (
             <span className="nowsec">1마디 전</span>
           )}
@@ -707,6 +733,7 @@ export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, co
             min={0}
             max={1000}
             value={Math.round(pct)}
+          disabled={locked}
             onChange={(e) => duration && seekTo((Number(e.target.value) / 1000) * duration)}
           />
           <span className="time">
@@ -842,7 +869,19 @@ export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, co
  * 연습하다 "몇 마디 전으로" 돌아갈 때 파형을 더듬지 않아도 되게.
  * 번호는 치는 동안 재생 위치가 바뀌어도 덮이지 않게 따로 들고, Enter/포커스 해제 때 이동한다.
  */
-function BarJump({ cur, last, onGo, name }: { cur: number; last: number; onGo: (n: number) => void; name?: string }) {
+function BarJump({
+  cur,
+  last,
+  onGo,
+  name,
+  disabled = false,
+}: {
+  cur: number;
+  last: number;
+  onGo: (n: number) => void;
+  name?: string;
+  disabled?: boolean;
+}) {
   const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
     if (draft !== null) {
@@ -853,7 +892,7 @@ function BarJump({ cur, last, onGo, name }: { cur: number; last: number; onGo: (
   };
   return (
     <span className="barjump" title="지금 마디. ◀ ▶ 로 한 마디씩, 번호를 치고 Enter 로 그 마디 첫 박으로 이동">
-      <button className="ghost" onClick={() => onGo(cur - 1)} disabled={cur <= 1} aria-label="한 마디 앞으로">
+      <button className="ghost" onClick={() => onGo(cur - 1)} disabled={disabled || cur <= 1} aria-label="한 마디 앞으로">
         ◀
       </button>
       <input
@@ -863,6 +902,7 @@ function BarJump({ cur, last, onGo, name }: { cur: number; last: number; onGo: (
         max={last}
         value={draft ?? (cur || "")}
         placeholder="마디"
+        disabled={disabled}
         onFocus={(e) => {
           setDraft(String(cur || ""));
           e.target.select();
@@ -878,7 +918,7 @@ function BarJump({ cur, last, onGo, name }: { cur: number; last: number; onGo: (
         }}
       />
       <span className="meta">마디{name ? ` · ${name}` : ""}</span>
-      <button className="ghost" onClick={() => onGo(cur + 1)} disabled={cur >= last} aria-label="한 마디 뒤로">
+      <button className="ghost" onClick={() => onGo(cur + 1)} disabled={disabled || cur >= last} aria-label="한 마디 뒤로">
         ▶
       </button>
     </span>
@@ -891,22 +931,6 @@ function beatOf(b: Bar, t: number) {
   return Math.max(1, Math.min(b.beats_per_bar, Math.floor((t - b.start) / step) + 1));
 }
 
-/** 곡 처음에서 시작하는가: 0:00 이거나 1마디 1박(그 앞 못갖춘마디 안 포함) — 예비박을 붙인다 */
-function atSongStart(bars: Bar[], pos: number) {
-  return pos <= 0.25 || (!!bars.length && pos <= bars[0].start + 0.05);
-}
-
-function nextBeatAfter(bars: Bar[], pos: number) {
-  for (const b of bars) {
-    const step = stepOf(b.bpm, b.beat_unit);
-    for (let k = 0; k < b.beats_per_bar; k++) {
-      const t = b.start + k * step;
-      if (t >= pos - 0.005) return t;
-    }
-  }
-  return pos;
-}
-
 /** 재생 속도가 이 범위를 벗어나면 음질이 크게 나빠진다 */
 const MIN_RATE = 0.5;
 const MAX_RATE = 1.5;
@@ -915,7 +939,17 @@ const MAX_RATE = 1.5;
  * 재생 속도를 BPM 으로 고른다. 연습은 120 → 130 → 140 처럼 템포로 올려가므로 배수보다
  * 목표 BPM 이 자연스럽다. 속도 = 목표 / 원곡(송 맵 기본 BPM). 음정은 유지된다.
  */
-function BpmControl({ base, rate, onRate }: { base: number; rate: number; onRate: (r: number) => void }) {
+function BpmControl({
+  base,
+  rate,
+  onRate,
+  disabled = false,
+}: {
+  base: number;
+  rate: number;
+  onRate: (r: number) => void;
+  disabled?: boolean;
+}) {
   const cur = Math.round(base * rate);
   const [draft, setDraft] = useState(String(cur));
   useEffect(() => setDraft(String(cur)), [cur]);
@@ -931,21 +965,22 @@ function BpmControl({ base, rate, onRate }: { base: number; rate: number; onRate
   return (
     <span className="bpmctl" title={`원곡 ♩=${Math.round(base * 100) / 100} 기준. 음정은 그대로입니다.`}>
       <span className="meta">♩</span>
-      <button className="ghost" onClick={() => step(-1)} disabled={rate <= MIN_RATE + 1e-3}>
+      <button className="ghost" onClick={() => step(-1)} disabled={disabled || rate <= MIN_RATE + 1e-3}>
         −5
       </button>
       <input
         type="number"
         inputMode="numeric"
         value={draft}
+        disabled={disabled}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => apply(Number(draft))}
         onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
       />
-      <button className="ghost" onClick={() => step(1)} disabled={rate >= MAX_RATE - 1e-3}>
+      <button className="ghost" onClick={() => step(1)} disabled={disabled || rate >= MAX_RATE - 1e-3}>
         +5
       </button>
-      <button className={`ghost${off ? "" : " on"}`} onClick={() => onRate(1)} title="원곡 속도로">
+      <button className={`ghost${off ? "" : " on"}`} onClick={() => onRate(1)} disabled={disabled} title="원곡 속도로">
         원곡
       </button>
       {off && <span className="meta">{Math.round(rate * 100)}%</span>}

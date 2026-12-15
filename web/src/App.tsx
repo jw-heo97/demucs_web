@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DialogHost } from "./lib/dialog";
 import { api } from "./api";
+import { audioCtx } from "./lib/audioCtx";
 import { MeContext, type Me } from "./lib/me";
 import { AccessTab } from "./components/AccessTab";
+import { EnsembleTab } from "./components/EnsembleTab";
 import { LibraryTab } from "./components/LibraryTab";
 import { PlayerTab } from "./components/PlayerTab";
 import { PlaylistTab } from "./components/PlaylistTab";
@@ -11,7 +13,7 @@ import { SongMapTab } from "./components/SongMapTab";
 import { WorkTab } from "./components/WorkTab";
 import type { Job } from "./types";
 
-type TabKey = "work" | "library" | "play" | "playlist" | "map" | "tube" | "access";
+type TabKey = "work" | "library" | "play" | "playlist" | "ensemble" | "map" | "tube" | "access";
 
 export function App() {
   // 홈은 보관함 — 곡을 고르면 재생 창으로 간다
@@ -19,6 +21,7 @@ export function App() {
   // 고른 곡 (n 은 같은 곡을 다시 골라도 재생 창·송 맵이 알아채게)
   const [playPick, setPlayPick] = useState<{ id: string; n: number } | null>(null);
   const [mapPick, setMapPick] = useState<{ id: string; n: number; chords?: boolean } | null>(null);
+  const [ensemblePick, setEnsemblePick] = useState<string | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [info, setInfo] = useState<string>("");
   const [pick, setPick] = useState<{ videoId: string; title: string } | null>(null);
@@ -121,6 +124,7 @@ export function App() {
             ["library", "보관함"],
             ["play", "재생"],
             ["playlist", "플레이리스트"],
+            ["ensemble", "합주"],
             ["map", "송 맵"],
             ["tube", "YouTube 검색"],
             ...(admin ? ([["access", "접속자 관리"]] as [TabKey, string][]) : []),
@@ -157,10 +161,18 @@ export function App() {
           onChanged={refresh}
           pick={playPick}
           onOpenMap={openMap}
+          onEnsemble={(id) => {
+            void audioCtx().resume(); // 누르는 순간에 깨워 둔다 (iOS 는 제스처 안에서만)
+            setEnsemblePick(id);
+            setTab("ensemble");
+          }}
           onPickSong={(id) => setPlayPick((p) => ({ id, n: (p?.n ?? 0) + 1 }))}
         />
       )}
       {tab === "playlist" && <PlaylistTab jobs={jobs} onChanged={refresh} onOpenMap={openMap} />}
+      {tab === "ensemble" && (
+        <EnsembleTab jobs={jobs} onChanged={refresh} pick={ensemblePick} onPickUsed={() => setEnsemblePick(null)} />
+      )}
       {tab === "map" && (
         <SongMapTab
           jobs={jobs}

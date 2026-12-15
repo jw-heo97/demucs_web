@@ -627,5 +627,7 @@ export function useAudioEngine(job: Job | null, opts: EngineOptions = {}) {
     /** 재생 준비 (받기 → 풀기). 준비되면 true. 예비박처럼 시작 시각을 정해 틀 때 먼저 부른다 */
     prepare: async () => !!(await prepare()),
     playAt,
+    /** 재생기 (준비 전이면 null) — 합주가 시각을 비교하고 조금씩 옮기는 데 쓴다 */
+    transport: () => loadedRef.current?.tp ?? null,
   };
 }

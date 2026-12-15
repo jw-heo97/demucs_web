@@ -24,6 +24,7 @@ from fastapi.staticfiles import StaticFiles
 import access
 import chords
 import downloader
+import ensemble
 import lock as song_lock
 import notation
 import scores
@@ -88,6 +89,10 @@ if CORS_ORIGINS:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+
+# 합주 방 (웹소켓은 위 미들웨어를 거치지 않아 ensemble 이 직접 접속을 검사한다)
+app.add_api_websocket_route("/api/ensemble", ensemble.endpoint)
 
 
 @app.get("/healthz")
