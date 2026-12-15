@@ -18,7 +18,7 @@ export function App() {
   const [tab, setTab] = useState<TabKey>("library");
   // 고른 곡 (n 은 같은 곡을 다시 골라도 재생 창·송 맵이 알아채게)
   const [playPick, setPlayPick] = useState<{ id: string; n: number } | null>(null);
-  const [mapPick, setMapPick] = useState<{ id: string; n: number } | null>(null);
+  const [mapPick, setMapPick] = useState<{ id: string; n: number; chords?: boolean } | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [info, setInfo] = useState<string>("");
   const [pick, setPick] = useState<{ videoId: string; title: string } | null>(null);
@@ -92,6 +92,11 @@ export function App() {
     return () => window.clearTimeout(timer.current);
   }, [refresh]);
 
+  const openMap = (id: string, chords = false) => {
+    setMapPick((p) => ({ id, n: (p?.n ?? 0) + 1, chords }));
+    setTab("map");
+  };
+
   return (
     <MeContext.Provider value={me}>
     <div className="wrap">
@@ -151,15 +156,19 @@ export function App() {
           jobs={jobs}
           onChanged={refresh}
           pick={playPick}
-          onOpenMap={(id) => {
-            setMapPick((p) => ({ id, n: (p?.n ?? 0) + 1 }));
-            setTab("map");
-          }}
+          onOpenMap={openMap}
           onPickSong={(id) => setPlayPick((p) => ({ id, n: (p?.n ?? 0) + 1 }))}
         />
       )}
-      {tab === "playlist" && <PlaylistTab jobs={jobs} onChanged={refresh} />}
-      {tab === "map" && <SongMapTab jobs={jobs} onChanged={refresh} pick={mapPick} />}
+      {tab === "playlist" && <PlaylistTab jobs={jobs} onChanged={refresh} onOpenMap={openMap} />}
+      {tab === "map" && (
+        <SongMapTab
+          jobs={jobs}
+          onChanged={refresh}
+          pick={mapPick}
+          onChordsOpened={() => setMapPick((p) => p && { ...p, chords: false })}
+        />
+      )}
       {tab === "access" && admin && <AccessTab />}
       {tab === "tube" && (
         <SearchTab

@@ -2,12 +2,15 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import type { DrawResult } from "../lib/drawNotation";
 import { pageLayout, type Notation } from "../lib/notation";
 import type { ScoreData } from "../types";
-import { ChordLabel, type ChordMap } from "./Chords";
+import type { ChordMap } from "../lib/chords";
+import { ChordLabel } from "./Chords";
 import { useBarDrag, useSwipePages } from "./ScoreView";
 
 /** 쪽 비율 (A4 세로) */
 const PAGE_W = 1100;
 const PAGE_H = Math.round(PAGE_W * 1.414);
+/** 코드를 켰을 때 줄마다 오선 위에 비우는 높이 */
+const CHORD_GAP = 34;
 
 /**
  * 음표 악보를 오선으로 그린다 (VexFlow). 마디를 누르면 그 마디로, 끌면 구간 반복(onSelect),
@@ -76,6 +79,7 @@ export function NotationView({
   }, []);
 
   const usePages = paged && !narrow;
+  const chordGap = chords ? CHORD_GAP : 0;
   const pages = useMemo(() => pageLayout(notation.measures, score), [notation, score]);
   const pageOf = useMemo(() => {
     const m = new Map<number, number>();
@@ -107,8 +111,8 @@ export function NotationView({
         try {
           setRes(
             usePages
-              ? drawNotation(el, notation, { width: PAGE_W, perLine: 4, lines: pages[pv], height: PAGE_H })
-              : drawNotation(el, notation, { width: narrow ? 560 : 1100, perLine: narrow ? 2 : 4 }),
+              ? drawNotation(el, notation, { width: PAGE_W, perLine: 4, lines: pages[pv], height: PAGE_H, chordGap })
+              : drawNotation(el, notation, { width: narrow ? 560 : 1100, perLine: narrow ? 2 : 4, chordGap }),
           );
           setErr("");
         } catch (e) {
@@ -120,7 +124,7 @@ export function NotationView({
     return () => {
       alive = false;
     };
-  }, [notation, narrow, usePages, pages, pv]);
+  }, [notation, narrow, usePages, pages, pv, chordGap]);
 
   const drag = useBarDrag(onSelect ?? (() => {}), onPickBar);
   const swipe = useSwipePages(() => setView(Math.max(0, pv - 1)), () => setView(Math.min(pages.length - 1, pv + 1)));
@@ -160,7 +164,7 @@ export function NotationView({
       className={`notation${usePages ? " paged" : ""}${onSelect ? " selecting" : ""}`}
       ref={host}
       // 화면 높이 − 아래 재생 막대·쪽 넘김 버튼 자리
-      style={usePages ? { maxWidth: `calc((100vh - 150px) * ${PAGE_W / PAGE_H})` } : undefined}
+      style={usePages ? { maxWidth: `calc((100vh - 150px) * ${PAGE_W / Math.max(PAGE_H, res?.height ?? 0)})` } : undefined}
     >
       {err && <div className="err">{err}</div>}
       <div className="notation-page" {...(onSelect ? drag.props : usePages ? swipe.props : {})}>
@@ -184,11 +188,23 @@ export function NotationView({
                   width: `${(b.w / res.width) * 100}%`,
                   height: `${(b.h / res.height) * 100}%`,
                 }}
-              >
-                <ChordLabel names={chords?.[b.bar]} />
-              </div>
+              />
             );
           })}
+        {res && chords &&
+          res.boxes.map((b) => (
+            <ChordLabel
+              key={`c${b.bar}`}
+              names={chords[b.bar]}
+              style={{
+                left: `${(b.x / res.width) * 100}%`,
+                width: `${(b.w / res.width) * 100}%`,
+                top: `${(b.chordY / res.height) * 100}%`,
+                height: `${(CHORD_GAP / res.height) * 100}%`,
+                fontSize: `max(9px, ${((CHORD_GAP * 0.62) / res.width) * 100}cqw)`,
+              }}
+            />
+          ))}
         {res && popBox && (
           <div
             ref={popRef}

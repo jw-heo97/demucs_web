@@ -217,6 +217,8 @@ export interface MeasureBox {
   y: number;
   w: number;
   h: number;
+  /** 코드 자리의 윗변 (chordGap 높이) */
+  chordY: number;
 }
 
 export interface DrawResult {
@@ -243,6 +245,8 @@ export function drawNotation(
     lines?: [number, number][];
     /** 쪽 높이 — 주면 이 높이에 줄을 고르게 놓는다 (A4 쪽) */
     height?: number;
+    /** 줄마다 오선 위에 비워 둘 높이 (코드를 적을 자리) */
+    chordGap?: number;
   },
 ): DrawResult {
   el.innerHTML = "";
@@ -254,7 +258,8 @@ export function drawNotation(
   const lineCount = Math.max(1, plan.length);
   const TOP = 46;
   // 쪽 높이가 정해져 있으면 줄 사이를 그에 맞춘다 (너무 촘촘하면 음표가 겹치니 최소 112)
-  const LINE_H = opts.height ? Math.max(112, Math.min(170, (opts.height - TOP - 30) / lineCount)) : 150;
+  const gap = opts.chordGap ?? 0;
+  const LINE_H = (opts.height ? Math.max(112, Math.min(170, (opts.height - TOP - 30) / lineCount)) : 150) + gap;
   const left = 10;
   const usable = width - 2 * left;
   const height = Math.max(opts.height ?? 0, TOP + lineCount * LINE_H);
@@ -277,7 +282,7 @@ export function drawNotation(
   for (let li = 0; li < plan.length; li++) {
     const [a, b] = plan[li];
     lines.push([a, b]);
-    const y = TOP + li * LINE_H;
+    const y = TOP + li * LINE_H + gap;
     // 마디 폭: 음표 수에 비례하되 최소 폭을 둔다. 줄 첫 마디는 음자리표 자리만큼 더.
     const built: { n: number; m: NMeasure; hands: ReturnType<typeof buildVoice>; feet: ReturnType<typeof buildVoice> }[] = [];
     for (let n = a; n <= b; n++) {
@@ -323,7 +328,7 @@ export function drawNotation(
         ctx.fillText("%", cx - 12, top + 31);
         ctx.restore();
       }
-      boxes.push({ bar: it.n, x, y: stave.getYForLine(0) - 22, w, h: stave.getYForLine(4) - stave.getYForLine(0) + 44 });
+      boxes.push({ bar: it.n, x, y: stave.getYForLine(0) - 22, w, h: stave.getYForLine(4) - stave.getYForLine(0) + 44, chordY: y - gap });
       x += w;
       prev = it.m;
     });

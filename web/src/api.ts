@@ -197,11 +197,11 @@ export const api = {
   /** 원본 악보 위 펜 필기 */
   scoreInk: (id: string) => get<InkDoc>(`/api/jobs/${id}/score/ink`),
   saveScoreInk: (id: string, doc: InkDoc) => put<InkDoc>(`/api/jobs/${id}/score/ink`, doc),
-  /** 마디별 코드 (지금 송 맵의 마디 번호 → 코드 1~2개) */
+  /** 시간대별 코드 */
   chords: (id: string) => get<ChordDoc>(`/api/jobs/${id}/chords`),
   /** 베이스·나머지 악기 트랙에서 찾기 시작 (뒤에서 돈다 — chords() 로 상태를 본다) */
   detectChords: (id: string) => post<ChordDoc>(`/api/jobs/${id}/chords/detect`),
-  editChords: (id: string, bar: number, chords: string[]) => put<ChordDoc>(`/api/jobs/${id}/chords/${bar}`, { chords }),
+  editChords: (id: string, items: { s: number; e: number; c: string }[]) => put<ChordDoc>(`/api/jobs/${id}/chords`, { items }),
   /** AI 악보(악보 PDF): 고른 악보 전체를 줄마다 읽어 음표 악보를 채운다 (뒤에서 돈다) */
   readAll: (id: string) => post<ReadAll>(`/api/jobs/${id}/notation/read-all`),
   readAllStatus: (id: string) => get<ReadAll>(`/api/jobs/${id}/notation/read-all`),

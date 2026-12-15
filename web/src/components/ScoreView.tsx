@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ask, confirmBox } from "../lib/dialog";
 import { api } from "../api";
 import { useMe } from "../lib/me";
 import type { NMeasure, Notation } from "../lib/notation";
 import type { ScoreData, ScoreList, ScoreMeasure } from "../types";
-import { ChordLabel, type ChordMap } from "./Chords";
+import { ChordLabel } from "./Chords";
+import type { ChordMap } from "../lib/chords";
+import { clipBetween, findSeams, straightSeams, type Seam } from "../lib/scoreCut";
 import { INK_COLORS, InkLayer, InkZoom, useScoreInk, type InkTool } from "./ScoreInk";
 
 /** 한 번에 보여줄 마디 수. 지금 마디가 든 4마디 묶음 + 다음 4마디라 늘 앞이 보인다. */
@@ -178,25 +180,18 @@ function ScoreRow({
 }
 
 /**
- * 송 맵 탭의 악보 패널: 연결된 악보를 불러와 8마디씩 보여주고, 없으면 PDF 를 올리게 한다.
+ * 송 맵 탭의 악보 관리 칸: 올리기·고르기·이름·지우기 (악보 그림은 재생 화면이 그린다).
  * children 에는 악보로 하는 일(송 맵 만들기 등)의 버튼을 넣는다.
  */
 export function ScorePanel({
   jobId,
-  bar,
-  onPickBar,
   onScore,
   onLibrary,
-  hideSheet,
   children,
 }: {
   jobId: string;
-  /** 악보 쪽을 그리지 않는다 (그 자리에서 악보 편집이 같은 쪽을 그린다) */
-  hideSheet?: boolean;
   /** 악보를 넣거나 고르거나 지웠을 때 (곡 파일 목록 새로 읽기) */
   onLibrary?: () => void;
-  bar: number;
-  onPickBar?: (bar: number) => void;
   /** 불러온 악보를 바깥(송 맵 만들기)에서도 쓰게 알려준다 */
   onScore?: (s: ScoreData | null) => void;
   children?: React.ReactNode;
@@ -355,115 +350,9 @@ export function ScorePanel({
           {w}
         </div>
       ))}
-      {score && score.measures.length > 0 && !hideSheet && (
-        // 재생 창처럼 한 쪽씩 (옆으로 밀거나 ‹ › 로 넘기고, 연주 위치의 쪽을 따라간다)
-        <ScoreSheet score={score} bar={bar} loop={null} onPickBar={onPickBar ?? (() => {})} />
-      )}
       {score && score.measures.length === 0 && (
         <div className="empty">마디를 찾지 못했습니다. 악보 프로그램에서 내보낸 PDF 인지 확인해 주세요 (스캔본은 안 됩니다).</div>
       )}
-    </div>
-  );
-}
-
-/**
- * 연주용 악보 보기(플레이리스트): 한 쪽씩 보여주고 좌우로 넘긴다. 지금 마디가 있는
- * 쪽으로 자동으로 넘기되, 쪽의 마지막 마디에 들어서면 다음 쪽으로 미리 넘긴다 —
- * 넘기는 순간 첫 마디를 이미 읽고 있어야 하기 때문이다. 손으로 밀어 넘길 수도 있고,
- * 그래도 연주가 다음 쪽으로 가면 다시 따라간다. 한 쪽이 화면 높이에 들어오게 폭을 맞춘다.
- */
-export function ScorePages({
-  score,
-  bar,
-  onPickBar,
-}: {
-  score: ScoreData;
-  bar: number;
-  onPickBar?: (bar: number) => void;
-}) {
-  const k = measureOfBar(score, Math.max(1, bar)) ?? 0;
-  const m = score.measures[k];
-  let page = m?.page ?? 0;
-  const nextK = measureOfBar(score, Math.max(1, bar) + 1);
-  if (m && nextK != null && score.measures[nextK].page !== page) {
-    page = score.measures[nextK].page; // 쪽의 마지막 마디: 미리 넘긴다
-  }
-
-  // 음원 마디 → 악보 마디가 여러 번일 수 있어(반복) 악보 마디마다 처음 나오는 음원 마디를 기억
-  const firstBarOf = useMemo(() => {
-    const out = new Map<number, number>();
-    const n = score.order ? score.order.length : score.measures.length;
-    for (let b = 1; b <= n; b++) {
-      const kk = measureOfBar(score, b);
-      if (kk != null && !out.has(kk)) out.set(kk, b);
-    }
-    return out;
-  }, [score]);
-
-  const track = useRef<HTMLDivElement | null>(null);
-  const [view, setView] = useState(page); // 지금 화면에 보이는 쪽 (손으로 넘기면 바뀐다)
-  const go = (p: number, smooth = true) => {
-    const el = track.current;
-    if (!el) return;
-    const q = Math.max(0, Math.min(score.pages.length - 1, p));
-    el.scrollTo({ left: q * el.clientWidth, behavior: smooth ? "smooth" : "auto" });
-  };
-  // 연주 위치의 쪽이 바뀌면 그 쪽으로
-  const followed = useRef<number | null>(null);
-  useEffect(() => {
-    if (followed.current === page) return;
-    go(page, followed.current !== null);
-    followed.current = page;
-  });
-  // 손으로 밀었을 때 쪽 표시를 맞춘다
-  const onScroll = () => {
-    const el = track.current;
-    if (el && el.clientWidth) setView(Math.round(el.scrollLeft / el.clientWidth));
-  };
-  const ratio = Math.min(...score.pages.map((pg) => pg.w / pg.h));
-
-  return (
-    <div className="score-slider" style={{ maxWidth: `calc((100vh - 60px) * ${ratio})` }}>
-      <div className="score-track" ref={track} onScroll={onScroll}>
-        {score.pages.map((pg, pi) => (
-          <div key={pi} className="score-page" style={{ aspectRatio: `${pg.w} / ${pg.h}` }}>
-            <img src={api.fileUrl(score.page_urls[pi])} alt={`${pi + 1}쪽`} draggable={false} />
-            {score.measures.map((ms, mi) =>
-              ms.page !== pi ? null : (
-                <button
-                  key={mi}
-                  type="button"
-                  className={`score-bar${mi === k ? " on" : ""}`}
-                  title={firstBarOf.has(mi) ? `${firstBarOf.get(mi)}마디로 이동` : undefined}
-                  onClick={() => firstBarOf.has(mi) && onPickBar?.(firstBarOf.get(mi)!)}
-                  style={{
-                    left: `${(ms.x0 / pg.w) * 100}%`,
-                    width: `${((ms.x1 - ms.x0) / pg.w) * 100}%`,
-                    top: `${((ms.top - (ms.bot - ms.top) * 0.9) / pg.h) * 100}%`,
-                    height: `${(((ms.bot - ms.top) * 2.8) / pg.h) * 100}%`,
-                  }}
-                />
-              ),
-            )}
-          </div>
-        ))}
-      </div>
-      <div className="score-nav">
-        <button className="ghost" onClick={() => go(view - 1)} disabled={view <= 0} aria-label="이전 쪽">
-          ‹
-        </button>
-        <span className="meta">
-          {view + 1} / {score.pages.length}
-        </span>
-        <button
-          className="ghost"
-          onClick={() => go(view + 1)}
-          disabled={view >= score.pages.length - 1}
-          aria-label="다음 쪽"
-        >
-          ›
-        </button>
-      </div>
     </div>
   );
 }
@@ -559,6 +448,18 @@ export function useBarDrag(onSelect: (a: number, b: number) => void, onClick: (b
 export const PATCH_ABOVE = 1.5;
 export const PATCH_SPAN = 1.5 + 1 + 0.9;
 
+interface Strip {
+  y0: number;
+  y1: number;
+  /** 이 조각의 줄 (null = 쪽 전체 — 자르지 않음, -1 = 첫 줄 위 제목) */
+  system: number | null;
+  /** 이 줄 위에 벌릴 높이 */
+  gap: number;
+  clip?: string;
+}
+
+const seamCache = new Map<string, Seam[]>();
+
 /** 고친 마디 하나: 원본 그림 위에 흰 칸을 덮고 고친 음표를 그린다 (VexFlow 는 그릴 때만 받는다) */
 /**
  * 덮개에 같이 그릴 것: 줄 첫 마디면 음자리표, 곡 첫 마디거나 박자가 바뀌면 박자표, 반복 시작·끝이면 도돌이표.
@@ -633,6 +534,7 @@ export function ScoreCrop({ score, mi, maxH }: { score: ScoreData; mi: number; m
 
 export function ScoreSheet({
   chords,
+  selected,
   score,
   bar,
   loop,
@@ -645,6 +547,8 @@ export function ScoreSheet({
   jobId?: string;
   /** 마디 위에 얹을 코드 */
   chords?: ChordMap | null;
+  /** 코드를 고치려고 고른 마디 */
+  selected?: number | null;
   /** 송 맵에서 고친 마디(edited)는 원본 위에 덮어 그린다 */
   notation?: Notation | null;
   score: ScoreData;
@@ -709,8 +613,41 @@ export function ScoreSheet({
   const [zoom, setZoom] = useState<number | null>(null);
   const [tool, setTool] = useState<InkTool>({ kind: "pen", color: INK_COLORS[0].c });
 
+  // 코드를 보일 때: 쪽을 줄마다 잘라 사이를 벌리고, 벌린 자리(오선 위)에 코드를 적는다
+  const imgUrl = api.fileUrl(score.page_urls[pv]);
+  const img = useImage(chords ? imgUrl : null);
+  const rows = useMemo(() => {
+    const bySys = new Map<number, ScoreMeasure>();
+    for (const x of score.measures) if (x.page === pv && !bySys.has(x.system)) bySys.set(x.system, x);
+    return [...bySys.values()].sort((a, b) => a.top - b.top);
+  }, [score, pv]);
+  /** 코드 글자가 들어갈 높이 (오선 높이만큼) */
+  const chordH = rows.length ? Math.max(...rows.map((r) => r.bot - r.top)) : 0;
+  const strips = useMemo<Strip[]>(() => {
+    if (!chords || !rows.length) return [{ y0: 0, y1: pg.h, system: null, gap: 0 }];
+    let seams = seamCache.get(imgUrl);
+    // 쪽을 넘긴 직후엔 앞 쪽 그림을 아직 들고 있을 수 있다
+    if (!seams && img && img.src === new URL(imgUrl, location.href).href) {
+      seams = findSeams(img, pg, rows);
+      seamCache.set(imgUrl, seams);
+    }
+    const c = seams ?? straightSeams(pg, rows);
+    return [
+      { y0: 0, y1: c[0].min, system: -1, gap: 0, clip: clipBetween(null, c[0], pg) },
+      ...rows.map((r, i) => ({
+        y0: c[i].min,
+        y1: c[i + 1]?.min ?? pg.h,
+        system: r.system,
+        // 윗줄 것이 선 아래로 내려온 만큼 더 벌린다
+        gap: chordH + c[i].max - c[i].min,
+        clip: clipBetween(c[i], c[i + 1] ?? null, pg),
+      })),
+    ];
+  }, [!!chords, rows, img, imgUrl, pg, chordH]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fullH = pg.h + strips.reduce((n, x) => n + x.gap, 0);
+
   return (
-    <div className={`sheet${onSelect ? " selecting" : ""}`} style={{ maxWidth: `calc((100vh - 70px) * ${pg.w / pg.h})` }}>
+    <div className={`sheet${onSelect ? " selecting" : ""}`} style={{ maxWidth: `calc((100vh - 70px) * ${pg.w / fullH})` }}>
       {jobId && (
         <div className="actions ink-bar">
           <span style={{ flex: 1 }} />
@@ -732,67 +669,98 @@ export function ScoreSheet({
           )}
         </div>
       )}
-      <div className="score-page sheet-page" style={{ aspectRatio: `${pg.w} / ${pg.h}` }} {...(onSelect && !inking ? drag.props : swipe.props)}>
-        <img src={api.fileUrl(score.page_urls[pv])} alt={`${pv + 1}쪽`} draggable={false} />
-        {notation &&
-          score.measures.map((ms, mi) => {
-            const b = firstBarOf.get(mi);
-            const nm = b != null ? notation.measures[b - 1] : undefined;
-            if (ms.page !== pv || !nm?.edited) return null;
-            const h = ms.bot - ms.top;
-            const x0 = ms.x0 + h * 0.06;
-            const w = ms.x1 - ms.x0 - h * 0.12;
-            const top = ms.top - h * PATCH_ABOVE;
-            return (
-              <div
-                key={`p${mi}`}
-                className="nt-patch"
-                title={`${b}마디 — 송 맵에서 고침`}
-                style={{
-                  left: `${(x0 / pg.w) * 100}%`,
-                  width: `${(w / pg.w) * 100}%`,
-                  top: `${(top / pg.h) * 100}%`,
-                  height: `${((h * PATCH_SPAN) / pg.h) * 100}%`,
-                }}
-              >
-                <MeasurePatch m={nm} aspect={w / (h * PATCH_SPAN)} deco={patchDeco(score, mi, notation, b!)} />
+      <div className="score-page sheet-page" style={{ aspectRatio: `${pg.w} / ${fullH}` }} {...(onSelect && !inking ? drag.props : swipe.props)}>
+        {strips.map((st, si) => (
+          <Fragment key={si}>
+            {st.gap > 0 && (
+              <div className="chord-gap" style={{ height: `${(st.gap / fullH) * 100}%` }}>
+                {score.measures.map((ms, mi) =>
+                  ms.page !== pv || ms.system !== st.system ? null : (
+                    <ChordLabel
+                      key={mi}
+                      names={chords?.[firstBarOf.get(mi) ?? -1]}
+                      style={{
+                        left: `${(ms.x0 / pg.w) * 100}%`,
+                        width: `${((ms.x1 - ms.x0) / pg.w) * 100}%`,
+                        bottom: 0,
+                        height: `${(chordH / st.gap) * 100}%`,
+                        fontSize: `max(9px, ${((chordH * 0.62) / pg.w) * 100}cqw)`,
+                      }}
+                    />
+                  ),
+                )}
               </div>
-            );
-          })}
-        {score.measures.map((ms, mi) =>
-          ms.page !== pv || !firstBarOf.has(mi) ? null : (
-            <div
-              key={mi}
-              data-bar={firstBarOf.get(mi)}
-              className={`score-bar${mi === k ? " on" : ""}${inLoop.has(mi) ? " inloop" : ""}${dragSet.has(mi) ? " picking" : ""}`}
-              title={`${firstBarOf.get(mi)}마디 — 누르면 이동${onSelect ? ", 끌면 구간 반복" : ""}`}
-              onClick={
-                inking
-                  ? () => !swipe.swiped.current && setZoom(mi)
-                  : onSelect
-                    ? undefined
-                    : () => !swipe.swiped.current && onPickBar(firstBarOf.get(mi)!)
-              }
-              style={{
-                left: `${(ms.x0 / pg.w) * 100}%`,
-                width: `${((ms.x1 - ms.x0) / pg.w) * 100}%`,
-                top: `${((ms.top - (ms.bot - ms.top) * 0.9) / pg.h) * 100}%`,
-                height: `${(((ms.bot - ms.top) * 2.8) / pg.h) * 100}%`,
-              }}
-            >
-              <ChordLabel names={chords?.[firstBarOf.get(mi)!]} />
+            )}
+            <div className="sheet-strip" style={{ height: `${((st.y1 - st.y0) / fullH) * 100}%` }}>
+              <div
+                className="sheet-layer"
+                style={{ height: `${(pg.h / (st.y1 - st.y0)) * 100}%`, top: `${(-st.y0 / (st.y1 - st.y0)) * 100}%` }}
+              >
+                  <img src={imgUrl} alt={`${pv + 1}쪽`} draggable={false} style={{ clipPath: st.clip }} />
+                  {notation &&
+                    score.measures.map((ms, mi) => {
+                      const b = firstBarOf.get(mi);
+                      const nm = b != null ? notation.measures[b - 1] : undefined;
+                      if (ms.page !== pv || (st.system != null && ms.system !== st.system) || !nm?.edited) return null;
+                      const h = ms.bot - ms.top;
+                      const x0 = ms.x0 + h * 0.06;
+                      const w = ms.x1 - ms.x0 - h * 0.12;
+                      const top = ms.top - h * PATCH_ABOVE;
+                      return (
+                        <div
+                          key={`p${mi}`}
+                          className="nt-patch"
+                          title={`${b}마디 — 송 맵에서 고침`}
+                          style={{
+                            left: `${(x0 / pg.w) * 100}%`,
+                            width: `${(w / pg.w) * 100}%`,
+                            top: `${(top / pg.h) * 100}%`,
+                            height: `${((h * PATCH_SPAN) / pg.h) * 100}%`,
+                          }}
+                        >
+                          <MeasurePatch m={nm} aspect={w / (h * PATCH_SPAN)} deco={patchDeco(score, mi, notation, b!)} />
+                        </div>
+                      );
+                    })}
+                  {score.measures.map((ms, mi) =>
+                    ms.page !== pv || (st.system != null && ms.system !== st.system) || !firstBarOf.has(mi) ? null : (
+                      <div
+                        key={mi}
+                        data-bar={firstBarOf.get(mi)}
+                        className={`score-bar${mi === k ? " on" : ""}${inLoop.has(mi) ? " inloop" : ""}${selected === firstBarOf.get(mi) ? " editing" : ""}${dragSet.has(mi) ? " picking" : ""}`}
+                        title={`${firstBarOf.get(mi)}마디 — 누르면 이동${onSelect ? ", 끌면 구간 반복" : ""}`}
+                        onClick={
+                          inking
+                            ? () => !swipe.swiped.current && setZoom(mi)
+                            : onSelect
+                              ? undefined
+                              : () => !swipe.swiped.current && onPickBar(firstBarOf.get(mi)!)
+                        }
+                        style={{
+                          left: `${(ms.x0 / pg.w) * 100}%`,
+                          width: `${((ms.x1 - ms.x0) / pg.w) * 100}%`,
+                          top: `${((ms.top - (ms.bot - ms.top) * 0.9) / pg.h) * 100}%`,
+                          height: `${(((ms.bot - ms.top) * 2.8) / pg.h) * 100}%`,
+                        }}
+                      />
+                    ),
+                  )}
+              </div>
+              {jobId && (
+                <div className="sheet-ink">
+                <InkLayer
+                  key={pv}
+                  strokes={ink.doc.pages[String(pv)] ?? []}
+                  editing={false}
+                  tool={tool}
+                  onChange={(f) => ink.change(pv, f)}
+                  view={{ x: 0, y: st.y0 / pg.h, w: 1, h: (st.y1 - st.y0) / pg.h }}
+                />
+                </div>
+              )}
             </div>
-          ),
-        )}
-        {jobId && (
-          <InkLayer
-            key={pv}
-            strokes={ink.doc.pages[String(pv)] ?? []}
-            editing={false}
-            tool={tool}
-            onChange={(f) => ink.change(pv, f)}
-          />
-        )}
+          </Fragment>
+        ))}
       </div>
       {jobId && zoom != null && score.measures[zoom] && (
         <InkZoom

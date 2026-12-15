@@ -929,13 +929,12 @@ def notation_restore(job_id: str, payload: dict = Body(...)):
 # --- 마디별 코드 (_chords.json, app/chords.py) ---
 def _chords_view(job) -> dict:
     doc = chords.load(job.out_dir)
-    return {**chords.status(job.id), "found": doc is not None,
-            "bars": chords.by_bar(doc["segs"], job.bars or [], job.duration) if doc else {}}
+    return {**chords.status(job.id), "segs": doc["segs"] if doc else None}
 
 
 @app.get("/api/jobs/{job_id}/chords")
 def get_chords(job_id: str):
-    """지금 송 맵의 마디 번호 → 코드 1~2개."""
+    """시간대별 코드. 마디에 나누는 것은 화면이 한다 (송 맵을 저장하기 전에도 맞게)."""
     return _chords_view(_require_job(job_id, done=True))
 
 
@@ -952,12 +951,12 @@ def detect_chords(job_id: str):
     return _chords_view(job)
 
 
-@app.put("/api/jobs/{job_id}/chords/{bar}")
-def edit_chords(job_id: str, bar: int, payload: dict = Body(...)):
-    """{chords: ["Gm7"] | ["Gm7", "C7"] | []} — 한 마디를 고친다."""
+@app.put("/api/jobs/{job_id}/chords")
+def edit_chords(job_id: str, payload: dict = Body(...)):
+    """{items: [{s, e, c}]} — 그 시간대의 코드를 바꾼다."""
     job = _require_job(job_id, done=True)
     try:
-        chords.edit(job.out_dir, job.bars or [], job.duration, bar, payload.get("chords"))
+        chords.edit(job.out_dir, payload.get("items"), job.duration)
     except chords.ChordError as e:
         raise HTTPException(400, str(e)) from e
     return _chords_view(job)
