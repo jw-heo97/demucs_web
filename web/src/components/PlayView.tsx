@@ -9,7 +9,7 @@ import type { Bar, Job, ScoreData, ScoreList } from "../types";
 import { AiScore } from "./AiScore";
 import { ChordEditor } from "./ChordEditor";
 import { ChordControls, useChords } from "./Chords";
-import { Mixer, type MixerControl } from "./Mixer";
+import { Mixer, type Conduct, type MixerControl } from "./Mixer";
 import { NotationView } from "./NotationView";
 import { ScorePdfButton } from "./ScorePdfButton";
 import { ScoreSheet, useBarDrag } from "./ScoreView";
@@ -93,6 +93,7 @@ export function PlayView({
   inMap = false,
   editChords = false,
   onEditChords,
+  conduct,
 }: {
   job: Job;
   engine: Engine;
@@ -119,8 +120,12 @@ export function PlayView({
   editChords?: boolean;
   /** 코드 고치기 켜고 끄기 (송 맵), 또는 송 맵으로 가기 */
   onEditChords?: (on: boolean) => void;
+  /** 합주 방의 조작 (예비박 설정도 방이 정한다) */
+  conduct?: Conduct & { countIn: number; onCountIn: (n: number) => void };
 }) {
   const [countIn, setCountIn] = useState(4);
+  /** 합주에서 방장이 아닌 기기 — 따라가기만 한다 */
+  const locked = !!conduct && !conduct.canControl;
   const parts = useMemo(() => partsOf(bars), [bars]);
   const now = barAtTime(bars, engine.time);
   const cur = now?.bar ?? 1;
@@ -159,7 +164,7 @@ export function PlayView({
   const stepRef = useRef(stepBar);
   stepRef.current = stepBar;
   useEffect(() => {
-    if (!arrows) return;
+    if (!arrows || locked) return;
     // 마지막으로 마우스·손가락으로 누른 요소. :focus-visible 은 키를 누르는 순간 켜져서 구별에 못 쓴다
     let pressed: EventTarget | null = null;
     const onDown = (e: PointerEvent) => { pressed = e.target; };
@@ -184,10 +189,10 @@ export function PlayView({
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("pointerdown", onDown, true);
     };
-  }, [arrows]);
+  }, [arrows, locked]);
 
   // 마디를 끌어 반복 구간 고르기는 구간 반복이 켜져 있을 때만 — 꺼져 있으면 악보를 자유롭게 밀고 넘긴다
-  const dragBars = loop.region && !editing ? (a: number, b: number) => loop.start(a, b, "") : undefined;
+  const dragBars = loop.region && !editing && !locked ? (a: number, b: number) => loop.start(a, b, "") : undefined;
   const pickBar = editing ? pickChordBar : seekBar;
 
   // ---------------- 연결된 악보 ----------------
@@ -260,6 +265,7 @@ export function PlayView({
                 <button
                   key={`${p.from}`}
                   className={`ghost part${on ? " on" : ""}`}
+                  disabled={locked}
                   style={c && !on ? { borderLeft: `4px solid ${c}` } : undefined}
                   onClick={() => (on ? loop.clear() : loop.start(p.from, p.to, p.name))}
                   title={`${p.from}~${p.to}마디${on ? " — 누르면 해제" : ""}`}
@@ -274,8 +280,10 @@ export function PlayView({
           {loop.range && loop.region ? (
             <>
               반복: {loop.range.label && <b>{loop.range.label}</b>} {loop.range.from}~{loop.range.to}마디
-              <button className="ghost" onClick={loop.clear}>반복 해제</button>
+              {!locked && <button className="ghost" onClick={loop.clear}>반복 해제</button>}
             </>
+          ) : locked ? (
+            "재생·이동·속도는 방을 연 사람이 정합니다. 음소거와 볼륨은 내 기기에만 적용됩니다"
           ) : (
             "마디를 누르거나 ← → 키로 이동 · 구간 반복을 켜면 마디를 끌어 반복 구간을 고를 수 있습니다"
           )}
@@ -300,8 +308,9 @@ export function PlayView({
             },
           }}
           control={loop.mixer}
-          countIn={countIn}
-          onCountInChange={setCountIn}
+          countIn={conduct?.countIn ?? countIn}
+          onCountInChange={conduct?.onCountIn ?? setCountIn}
+          conduct={conduct}
           autoStart={autoStart}
         />
       </div>

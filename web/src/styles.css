@@ -508,3 +508,12 @@ body:has(.chord-dock) [data-bar] { scroll-margin-bottom: 370px; }
   .chord-dock-room { height: 420px; }
   body:has(.chord-dock) [data-bar] { scroll-margin-bottom: 450px; }
 }
+
+/* 합주 */
+.ens-lobby { max-width: 640px; }
+.ens-members { display: flex; gap: 6px; flex-wrap: wrap; }
+.ens-members .chip { border: 1px solid var(--border); border-radius: 99px; padding: 2px 10px; font-size: .78rem; }
+.ens-members .ens-ok { color: var(--ok); border-color: var(--ok); }
+.ens-trim { margin-top: 8px; }
+.ens-ms { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ens-ms input { width: 64px; }

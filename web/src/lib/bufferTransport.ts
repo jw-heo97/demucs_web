@@ -200,6 +200,20 @@ export class BufferTransport extends EventTarget {
     this.dispatchEvent(new Event("playing"));
   }
 
+  /** 컨텍스트 시각 t 에 나가는 곡 위치(초). 재생 중일 때만 뜻이 있다 */
+  songAt(t: number) {
+    const a = this.anchor;
+    return (a.song + (t * this.sr - a.ctxFrame) * this.tempo) / this.sr;
+  }
+
+  /** 재생 중 곡 위치를 sec 만큼 옮긴다 — 끊지 않고 10ms 겹쳐 잇는다 (합주의 시계 보정, ±80ms 까지) */
+  shift(sec: number) {
+    if (this.paused) return;
+    const frames = Math.round(sec * this.sr);
+    this.anchor = { ...this.anchor, song: this.anchor.song + frames };
+    this.node.port.postMessage({ type: "shift", gen: this.gen, frames });
+  }
+
   play(): Promise<void> {
     if (this.paused) this.startAt(this.ctx.currentTime + 0.03, this.ended ? 0 : this.pos);
     return Promise.resolve();

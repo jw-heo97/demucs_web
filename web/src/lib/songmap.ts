@@ -117,3 +117,30 @@ export function rangeForBar(map: SongMap, bar: number): MapRange {
   for (const r of rs) if (r.from_bar <= bar) cur = r;
   return cur;
 }
+
+/** 곡 처음에서 시작하는가: 0:00 이거나 1마디 1박(그 앞 못갖춘마디 안 포함) — 예비박을 붙인다 */
+export function atSongStart(bars: Bar[], pos: number) {
+  return pos <= 0.25 || (!!bars.length && pos <= bars[0].start + 0.05);
+}
+
+/** pos 이후(같으면 그 박) 첫 박의 시각 */
+export function nextBeatAfter(bars: Bar[], pos: number) {
+  for (const b of bars) {
+    const step = stepOf(b.bpm, b.beat_unit);
+    for (let k = 0; k < b.beats_per_bar; k++) {
+      const t = b.start + k * step;
+      if (t >= pos - 0.005) return t;
+    }
+  }
+  return pos;
+}
+
+/**
+ * 예비박을 어디부터 세나: 마지막 클릭과 '곡의 다음 박' 사이가 한 박이 되게 할 때, pos 가 소리 나기 전에
+ * 필요한 실제 시간(초). 다음 박이 예비박보다 멀면(인트로) 음악을 먼저 시작하고 그 위에 클릭을 얹으므로 0.
+ */
+export function countInLead(bars: Bar[], pos: number, count: number, rate: number) {
+  const b = barAtTime(bars, pos) ?? bars[0];
+  const step = (b ? stepOf(b.bpm, b.beat_unit) : 0.5) / rate;
+  return Math.max(0, count * step - (nextBeatAfter(bars, pos) - pos) / rate);
+}

@@ -20,6 +20,7 @@
  *   {type:'gains', gains}                            볼륨 (바로 먹는다)
  *   {type:'tempo', tempo}                            속도 (재생 중 바꿀 수 있다)
  *   {type:'start', gen, songFrame, atFrame, tempo}   gen 세대로 songFrame 부터 atFrame 에 시작. 조각 버퍼를 비운다
+ *   {type:'shift', gen, frames}                     재생 중 곡 위치를 frames 만큼 옮긴다 (합주의 시계 보정, 10ms 겹쳐 잇는다)
  *   {type:'chunk', gen, track, start, L, R?}         조각 (R 이 없으면 모노)
  *   {type:'stop'}                                    멈춤 (조용히)
  * (워클릿 → 메인):
@@ -83,6 +84,11 @@ class Stretch extends AudioWorkletProcessor {
     const need = this.W + this.S;
     this.tmpL = new Float32Array(need);
     this.tmpR = new Float32Array(need);
+    this.fadeN = Math.round(0.010 * sr);
+    this.fadeLeft = 0;         // 옮기기 전 자리(fadePos)에서 넘어오는 중이면 남은 프레임
+    this.fadePos = 0;
+    this.oldL = new Float32Array(need);
+    this.oldR = new Float32Array(need);
     this.blocks = 0;
     this.lastUnderrun = -1e9;
     this.port.onmessage = (e) => this.onMessage(e.data);
@@ -111,11 +117,22 @@ class Stretch extends AudioWorkletProcessor {
         this.anchorOut = m.atFrame;
         this.outCount = 0;
         this.midValid = false;
+        this.fadeLeft = 0;
         this.qHead = 0;
         this.qL = new Float32Array(0);
         this.qR = new Float32Array(0);
         this.started = false;
         this.playing = true;
+        break;
+      case 'shift':
+        if (m.gen !== this.gen || !this.started) break;
+        if (this.tempo === 1) {
+          this.fadePos = Math.round(this.inPos);
+          this.fadeLeft = this.fadeN;
+        }
+        // 늘리는 중이면 다음 이음 위치 탐색이 알아서 매끄럽게 잇는다
+        this.inPos += m.frames;
+        this.anchorIn += m.frames;
         break;
       case 'chunk':
         if (m.gen !== this.gen) break;
@@ -229,7 +246,7 @@ class Stretch extends AudioWorkletProcessor {
     nL.set(this.qL.subarray(this.qHead)); nR.set(this.qR.subarray(this.qHead));
     nL.set(oL, rem); nR.set(oR, rem);
     this.qL = nL; this.qR = nR; this.qHead = 0;
-    for (const t of this.tracks) t.dropBefore(base - W);
+    for (const t of this.tracks) t.dropBefore(base - W - 4800);
   }
 
   process(inputs, outputs) {
@@ -250,10 +267,19 @@ class Stretch extends AudioWorkletProcessor {
       // 바이패스: 곡 프레임을 그대로
       const at = Math.round(this.inPos);
       this.mix(this.tmpL, this.tmpR, at, m);
+      if (this.fadeLeft > 0) {
+        this.mix(this.oldL, this.oldR, this.fadePos, m);
+        for (let i = 0; i < m && this.fadeLeft > 0; i++, this.fadeLeft--) {
+          const k = this.fadeLeft / this.fadeN;
+          this.tmpL[i] = this.tmpL[i] * (1 - k) + this.oldL[i] * k;
+          this.tmpR[i] = this.tmpR[i] * (1 - k) + this.oldR[i] * k;
+        }
+        this.fadePos += m;
+      }
       L.set(this.tmpL.subarray(0, m), from);
       R.set(this.tmpR.subarray(0, m), from);
       this.inPos = at + m;
-      for (const t of this.tracks) t.dropBefore(at - 256);
+      for (const t of this.tracks) t.dropBefore(at - 4800); // 조금 뒤로 옮길(shift) 여유
     } else {
       while (this.qL.length - this.qHead < m) this.stretchOnce();
       L.set(this.qL.subarray(this.qHead, this.qHead + m), from);
