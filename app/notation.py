@@ -12,7 +12,7 @@
 
 - 음원 n 번째 마디 = measures[n-1] (송 맵 마디와 1:1).
 - steps: 마디를 몇 칸으로 나누나. 4/4 에서 16 = 16분, 12 = 8분 셋잇단, 24 = 16분 셋잇단, 48 = 둘 다.
-- 칸 기호: '-' 없음, 'x' 침, '>' 악센트, 'g' 고스트, 'f' 플램, 'o' 열린 하이햇(hh 만),
+- 칸 기호: '-' 없음, 'x' 침, '>' 악센트, 'g' 고스트, 'f' 플램, 'o' 열린 하이햇·'+' 닫힌 하이햇(hh 만),
   '1' '2' '3' 기둥 사선(더블 스트로크 — 사선 수만큼 쪼개 친다), 'z' 버즈.
 - simile: 화면에 '%'(앞 마디 반복)로 그린다. lanes 에는 실제 내용을 그대로 둔다 (소리 대조·편집용).
 - edited: 사용자가 송 맵에서 고친 마디. 재생 창의 원본 악보(PDF) 위에 그 마디만 고친 음표로 덮어 그린다.
@@ -32,11 +32,11 @@ HISTORY_MAX = 20
 # 악기 칸. 손(기둥 위) / 발(기둥 아래)
 LANES = {
     "cr": "크래시", "cr2": "크래시2", "spl": "스플래시", "chn": "차이나", "rd": "라이드", "rb": "라이드 벨",
-    "hh": "하이햇", "t1": "하이 탐", "t2": "미드 탐", "sn": "스네어", "rim": "크로스 스틱", "ft": "플로어 탐",
+    "hh": "하이햇", "t1": "스몰 탐", "t2": "미들 탐", "sn": "스네어", "rim": "크로스 스틱", "ft": "라지 탐",
     "cb": "카우벨", "bd": "베이스 드럼", "hhp": "하이햇 페달",
 }
 FEET = {"bd", "hhp"}
-SYMBOLS = set("-x>gfo123z")
+SYMBOLS = set("-x>gfo+123z")
 # 한 박(♩)을 48 틱으로 — 16분(12)·32분(6)·8분 셋잇단(16)·16분 셋잇단(8) 이 모두 정수
 TPQ = 48
 MAX_MEASURES = 1000
@@ -80,8 +80,8 @@ def normalize(data: Any) -> dict:
                 raise NotationError(f"{i}마디 {k}: 칸 {len(v)}개 (마디는 {steps}칸)")
             if set(v) - SYMBOLS:
                 raise NotationError(f"{i}마디 {k}: 모르는 기호 {''.join(sorted(set(v) - SYMBOLS))}")
-            if "o" in v and k != "hh":
-                raise NotationError(f"{i}마디 {k}: 'o'(열림)는 하이햇에만 씁니다")
+            if set(v) & {"o", "+"} and k != "hh":
+                raise NotationError(f"{i}마디 {k}: 'o'(열림)·'+'(닫힘)는 하이햇에만 씁니다")
             if v.strip("-"):
                 lanes[k] = v
         item = {"beats": beats, "unit": unit, "steps": steps, "lanes": lanes}

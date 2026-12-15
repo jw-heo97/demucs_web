@@ -11,7 +11,7 @@ const H = TOP + 4 * G + 70; // 아래로 하이햇 페달·발 기둥 자리
 
 /** 악기 자리 (맨 윗줄 F5 에서 반 칸 단위로 몇 칸 아래인가) — transcribe.md 의 표와 같다 */
 const GUIDE: [string, number][] = [
-  ["CR", -2], ["HH", -1], ["RD", 0], ["T1", 1], ["T2", 2], ["SN", 3], ["FT", 5], ["BD", 7], ["HHP", 9],
+  ["CR", -2], ["HH", -1], ["RD", 0], ["ST", 1], ["MT", 2], ["SN", 3], ["LT", 5], ["BD", 7], ["HHP", 9],
 ];
 
 type Stroke = { x: number; y: number }[];

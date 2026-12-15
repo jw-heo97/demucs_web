@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api";
 import { choose, confirmBox } from "../lib/dialog";
+import { useDrumPreview } from "../hooks/useDrumPreview";
 import { useMe } from "../lib/me";
 import {
   LANES,
@@ -31,7 +32,7 @@ import { NotationView } from "./NotationView";
 import { MeasurePatch, PATCH_SPAN, ScoreCrop, ScoreSheet, measureOfBar, patchDeco } from "./ScoreView";
 
 const SYM_LABEL: Record<string, string> = {
-  x: "침", ">": "악센트", g: "고스트", f: "플램", o: "열린 HH",
+  x: "침", ">": "악센트", g: "고스트", f: "플램", o: "열린 HH", "+": "닫힌 HH",
   "1": "더블 (사선 1)", "2": "사선 2", "3": "사선 3", z: "버즈", "-": "지우개",
 };
 
@@ -269,6 +270,29 @@ export function NotationEditor({
     return LANES.map((l) => l.key).filter((k) => used.has(k) || base.includes(k) || extraLanes.includes(k));
   }, [cur, extraLanes]);
 
+  // ---- 드럼 소리로 미리 듣기: 고른 마디들을 되풀이 ----
+  const [speed, setSpeed] = useState(1);
+  const [hitSound, setHitSound] = useState(() => localStorage.getItem("notation.hitSound") !== "0");
+  const grid = useRef<HTMLDivElement | null>(null);
+  const preview = useDrumPreview({
+    measures: sel && nt ? nt.measures.slice(sel.from - 1, sel.to) : [],
+    bpm: (i) => (bars[(sel?.from ?? 1) - 1 + i]?.bpm || map?.bpm || nt?.tempo || 120) * speed,
+    // 매 화면마다 편집기를 다시 그리지 않게 지금 칸 표시만 직접 바꾼다
+    onTick: (at) =>
+      grid.current?.querySelectorAll<HTMLElement>("[data-t0]").forEach((el) => {
+        const on = !!at && at.i === 0 && at.tick >= Number(el.dataset.t0) && at.tick < Number(el.dataset.t1);
+        if (on !== el.hasAttribute("data-now")) el.toggleAttribute("data-now", on);
+      }),
+  });
+  // 듣는 중에 다른 마디를 고르면 그 마디를, 편집 칸이 닫히면 멈춘다
+  const previewOn = editing && !!sel && !draw;
+  useEffect(() => {
+    if (!preview.playing) return;
+    if (previewOn) preview.start();
+    else preview.stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewOn, sel?.from, sel?.to, speed]);
+
   // 키보드: ← → 마디 이동, Ctrl+Z / Ctrl+Y
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -458,7 +482,21 @@ export function NotationEditor({
               {sel!.to > sel!.from ? `~${sel!.to}` : ""}마디
             </b>
             <button className="ghost" onClick={() => n < nt.measures.length && setSel({ from: n + 1, to: n + 1 })} disabled={n >= nt.measures.length}>▶</button>
-            <button className="ghost" onClick={() => onPlayFrom(n)} title="이 마디부터 재생 (예비박)">▶ 여기서 재생</button>
+            <button
+              className={`ghost${preview.playing ? " on" : ""}`}
+              onClick={() => (preview.playing ? preview.stop() : preview.start())}
+              title="이 마디의 칸을 드럼 소리로 되풀이해 들려줍니다. 듣는 동안 고치면 바로 바뀝니다"
+            >
+              {preview.playing ? "■ 멈추기" : "🥁 미리 듣기"}
+            </button>
+            <label className="inline">
+              <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))} aria-label="미리 듣기 빠르기">
+                {[1, 0.75, 0.5].map((v) => (
+                  <option key={v} value={v}>{v * 100}%</option>
+                ))}
+              </select>
+            </label>
+            <button className="ghost" onClick={() => onPlayFrom(n)} title="곡을 이 마디부터 재생 (예비박)">▶ 여기서 재생</button>
             <span style={{ flex: 1 }} />
             <button className="ghost" onClick={() => setDraw(drawRange(sel!, false))} title="펜으로 그려서 AI 가 읽기 (고른 마디들)">
               {sel!.to > sel!.from ? `✍ 그리기 (${Math.min(8, sel!.to - sel!.from + 1)}마디)` : "✍ 이 마디"}
@@ -511,15 +549,26 @@ export function NotationEditor({
 
           <div className="actions" style={{ marginTop: 4 }}>
             <span className="meta">넣을 기호</span>
-            {["x", ">", "g", "f", "o", "1", "2", "3", "z", "-"].map((s) => (
+            {["x", ">", "g", "f", "o", "+", "1", "2", "3", "z", "-"].map((s) => (
               <button key={s} className={`ghost sym${tool === s ? " on" : ""}`} onClick={() => setTool(s)} title={SYM_LABEL[s]}>
                 {s === "-" ? "⌫" : s} <span className="meta">{SYM_LABEL[s]}</span>
               </button>
             ))}
+            <label className="inline">
+              <input
+                type="checkbox"
+                checked={hitSound}
+                onChange={(e) => {
+                  setHitSound(e.target.checked);
+                  localStorage.setItem("notation.hitSound", e.target.checked ? "1" : "0");
+                }}
+              />
+              찍을 때 소리
+            </label>
           </div>
 
           {/* 박마다 블록 — 블록마다 나누기(16분·셋잇단…)를 따로 고른다 */}
-          <div className="ntgrid" style={{ ["--beats" as string]: cur.beats }}>
+          <div className="ntgrid" ref={grid} style={{ ["--beats" as string]: cur.beats }}>
             <div className="ntrow ntdivs">
               <div className="ntlane">박</div>
               {Array.from({ length: cur.beats }, (_, b) => {
@@ -539,9 +588,13 @@ export function NotationEditor({
             </div>
             {lanesShown.map((lane) => (
               <div key={lane} className={`ntrow${FEET.includes(lane) ? " feet" : ""}`}>
-                <div className="ntlane" title={LANES.find((l) => l.key === lane)?.label}>
+                <button
+                  className="ntlane"
+                  title={`${LANES.find((l) => l.key === lane)?.label} — 누르면 소리`}
+                  onClick={() => preview.hit(lane, "x")}
+                >
                   {LANES.find((l) => l.key === lane)?.short}
-                </div>
+                </button>
                 {Array.from({ length: cur.beats }, (_, b) => {
                   const d = beatDiv(cur, b);
                   const B = beatTicks(cur);
@@ -552,19 +605,24 @@ export function NotationEditor({
                         const idx = tick / stepTicks(cur);
                         const c = Number.isInteger(idx) ? cur.lanes[lane]?.[idx] ?? "-" : "-";
                         // 누르면 가장 잘게 나눈 마디에서 고치고, 다시 줄인다 (박마다 다른 나누기가 담기게)
-                        const put = (f: (now: string) => string) =>
+                        const put = (f: (now: string) => string) => {
+                          // 되풀이해 듣는 중이면 곧 그 자리에서 들린다
+                          if (hitSound && !preview.playing && f(c) !== "-") preview.hit(lane, f(c));
                           editMeasure(n, (m) => {
                             const fm = toFine(m);
                             const i = Math.round(tick / stepTicks(fm));
                             return compact(setCell(fm, lane, i, f(fm.lanes[lane]?.[i] ?? "-")));
                           });
+                        };
                         return (
                           <button
                             key={k}
+                            data-t0={tick}
+                            data-t1={tick + B / d}
                             className={`ntcell${c !== "-" ? " hit" : ""}${k === 0 ? " beat" : ""}`}
                             onClick={() =>
                               put((now) => {
-                                const want = tool === "o" && lane !== "hh" ? "x" : tool;
+                                const want = (tool === "o" || tool === "+") && lane !== "hh" ? "x" : tool;
                                 return now === want ? "-" : want;
                               })
                             }
