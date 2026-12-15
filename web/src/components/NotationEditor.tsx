@@ -31,7 +31,7 @@ import { NotationView } from "./NotationView";
 import { MeasurePatch, PATCH_SPAN, ScoreCrop, ScoreSheet, measureOfBar, patchDeco } from "./ScoreView";
 
 const SYM_LABEL: Record<string, string> = {
-  x: "침", ">": "악센트", g: "고스트", f: "플램", o: "열린 HH",
+  x: "침", ">": "악센트", g: "고스트", f: "플램", o: "열린 HH", "+": "닫힌 HH",
   "1": "더블 (사선 1)", "2": "사선 2", "3": "사선 3", z: "버즈", "-": "지우개",
 };
 
@@ -511,7 +511,7 @@ export function NotationEditor({
 
           <div className="actions" style={{ marginTop: 4 }}>
             <span className="meta">넣을 기호</span>
-            {["x", ">", "g", "f", "o", "1", "2", "3", "z", "-"].map((s) => (
+            {["x", ">", "g", "f", "o", "+", "1", "2", "3", "z", "-"].map((s) => (
               <button key={s} className={`ghost sym${tool === s ? " on" : ""}`} onClick={() => setTool(s)} title={SYM_LABEL[s]}>
                 {s === "-" ? "⌫" : s} <span className="meta">{SYM_LABEL[s]}</span>
               </button>
@@ -564,7 +564,7 @@ export function NotationEditor({
                             className={`ntcell${c !== "-" ? " hit" : ""}${k === 0 ? " beat" : ""}`}
                             onClick={() =>
                               put((now) => {
-                                const want = tool === "o" && lane !== "hh" ? "x" : tool;
+                                const want = (tool === "o" || tool === "+") && lane !== "hh" ? "x" : tool;
                                 return now === want ? "-" : want;
                               })
                             }

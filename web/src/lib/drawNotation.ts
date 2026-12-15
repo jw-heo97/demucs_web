@@ -52,6 +52,8 @@ interface Ev {
   ghost: boolean;
   flam: boolean;
   open: boolean;
+  /** 하이햇 닫기 표시(+) */
+  closed: boolean;
   /** 기둥 사선 수 (더블 스트로크 1·2·3) */
   trem: number;
   buzz: boolean;
@@ -65,12 +67,13 @@ function events(m: NMeasure, feet: boolean): Ev[] {
     [...v].forEach((c, i) => {
       if (c === "-") return;
       const t = Math.round(i * st);
-      const e = byTick.get(t) ?? { tick: t, keys: [], accent: false, ghost: true, flam: false, open: false, trem: 0, buzz: false };
+      const e = byTick.get(t) ?? { tick: t, keys: [], accent: false, ghost: true, flam: false, open: false, closed: false, trem: 0, buzz: false };
       if (!e.keys.includes(KEY[lane])) e.keys.push(KEY[lane]);
       if (c === ">") e.accent = true;
       if (c !== "g") e.ghost = false;
       if (c === "f") e.flam = true;
       if (c === "o") e.open = true;
+      if (c === "+") e.closed = true;
       if (c >= "1" && c <= "3") e.trem = Math.max(e.trem, Number(c));
       if (c === "z") e.buzz = true;
       byTick.set(t, e);
@@ -187,6 +190,7 @@ function buildVoice(m: NMeasure, feet: boolean, solo: boolean) {
     if (t.ev) {
       if (t.ev.accent) n.addModifier(new Articulation("a>").setPosition(feet ? 4 : 3), 0);
       if (t.ev.open) n.addModifier(new Annotation("o").setVerticalJustification(Annotation.VerticalJustify.TOP), 0);
+      if (t.ev.closed) n.addModifier(new Annotation("+").setVerticalJustification(Annotation.VerticalJustify.TOP), 0);
       if (t.ev.ghost) Parenthesis.buildAndAttach([n]);
       if (t.ev.trem) n.addModifier(new Tremolo(t.ev.trem), 0);
       if (t.ev.buzz) n.addModifier(new Annotation("z").setVerticalJustification(feet ? Annotation.VerticalJustify.BOTTOM : Annotation.VerticalJustify.TOP), 0);

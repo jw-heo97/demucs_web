@@ -3,7 +3,7 @@
  *
  *   {beats: 4, unit: 4, steps: 16, lanes: {hh: "x-x-x-x-x-x-x-x-", sn: "----x-------x---", bd: "x-------x-x-----"}}
  *
- * 칸 기호: '-' 없음, 'x' 침, '>' 악센트, 'g' 고스트, 'f' 플램, 'o' 열린 하이햇(hh 만),
+ * 칸 기호: '-' 없음, 'x' 침, '>' 악센트, 'g' 고스트, 'f' 플램, 'o' 열린 하이햇·'+' 닫힌 하이햇(hh 만),
  * '1' '2' '3' 기둥 사선(더블 스트로크 — 사선 수만큼 쪼개 친다), 'z' 버즈.
  * 오선으로 그리는 것은 drawNotation.ts.
  */
@@ -41,11 +41,12 @@ export const LANES: { key: Lane; label: string; short: string }[] = [
   { key: "rd", label: "라이드", short: "RD" },
   { key: "rb", label: "라이드 벨", short: "RB" },
   { key: "hh", label: "하이햇", short: "HH" },
-  { key: "t1", label: "하이 탐", short: "T1" },
-  { key: "t2", label: "미드 탐", short: "T2" },
+  // 저장 형식의 이름(t1·t2·ft)은 그대로 둔다 — 이미 저장된 악보와 AI 가 쓴다
+  { key: "t1", label: "스몰 탐", short: "ST" },
+  { key: "t2", label: "미들 탐", short: "MT" },
   { key: "sn", label: "스네어", short: "SN" },
   { key: "rim", label: "크로스 스틱", short: "RIM" },
-  { key: "ft", label: "플로어 탐", short: "FT" },
+  { key: "ft", label: "라지 탐 (플로어)", short: "LT" },
   { key: "cb", label: "카우벨", short: "CB" },
   { key: "bd", label: "베이스 드럼", short: "BD" },
   { key: "hhp", label: "하이햇 페달", short: "HHP" },
@@ -199,7 +200,7 @@ export function compact(m: NMeasure, minPer = 4): NMeasure {
 
 /** 칸을 누를 때 기호 순환 */
 export function nextSymbol(lane: Lane, c: string): string {
-  const order = lane === "hh" ? ["-", "x", "o", ">", "g"] : ["-", "x", ">", "g", "f", "1", "2"];
+  const order = lane === "hh" ? ["-", "x", "o", "+", ">", "g"] : ["-", "x", ">", "g", "f", "1", "2"];
   const i = order.indexOf(c);
   return order[(i + 1) % order.length];
 }
