@@ -4,6 +4,7 @@ import { api } from "../api";
 import { useMe } from "../lib/me";
 import type { NMeasure, Notation } from "../lib/notation";
 import type { ScoreData, ScoreList, ScoreMeasure } from "../types";
+import { ChordLabel, type ChordMap } from "./Chords";
 import { INK_COLORS, InkLayer, InkZoom, useScoreInk, type InkTool } from "./ScoreInk";
 
 /** 한 번에 보여줄 마디 수. 지금 마디가 든 4마디 묶음 + 다음 4마디라 늘 앞이 보인다. */
@@ -631,6 +632,7 @@ export function ScoreCrop({ score, mi, maxH }: { score: ScoreData; mi: number; m
 }
 
 export function ScoreSheet({
+  chords,
   score,
   bar,
   loop,
@@ -641,6 +643,8 @@ export function ScoreSheet({
 }: {
   /** 필기를 저장할 곡 (없으면 필기 없음) */
   jobId?: string;
+  /** 마디 위에 얹을 코드 */
+  chords?: ChordMap | null;
   /** 송 맵에서 고친 마디(edited)는 원본 위에 덮어 그린다 */
   notation?: Notation | null;
   score: ScoreData;
@@ -775,7 +779,9 @@ export function ScoreSheet({
                 top: `${((ms.top - (ms.bot - ms.top) * 0.9) / pg.h) * 100}%`,
                 height: `${(((ms.bot - ms.top) * 2.8) / pg.h) * 100}%`,
               }}
-            />
+            >
+              <ChordLabel names={chords?.[firstBarOf.get(mi)!]} />
+            </div>
           ),
         )}
         {jobId && (

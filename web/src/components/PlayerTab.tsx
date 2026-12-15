@@ -5,6 +5,7 @@ import { colorOf, sectionColors } from "../lib/sectionColors";
 import { barAtTime, barsFromMap } from "../lib/songmap";
 import type { Bar, Job, ScoreData, ScoreList } from "../types";
 import { AiScore } from "./AiScore";
+import { ChordControls, useChords, type ChordMap } from "./Chords";
 import { Mixer, type MixerControl } from "./Mixer";
 import { ScoreSheet, useBarDrag } from "./ScoreView";
 import { ScorePdfButton } from "./ScorePdfButton";
@@ -85,6 +86,11 @@ export function PlayerTab({ jobs, onChanged, pick, onOpenMap, onPickSong }: Prop
     const t = bars.find((x) => x.bar === b)?.start;
     if (t != null) engine.seek(t);
   };
+
+  // 마디별 코드. 고치는 중에는 마디를 누르면 이동 대신 그 마디의 코드를 고친다
+  const chords = useChords(job);
+  const pickBar = chords.editing ? (b: number) => void chords.edit(b) : seekBar;
+  const dragBars = chords.editing ? undefined : selectLoop;
 
   // 연결된 악보
   const [score, setScore] = useState<ScoreData | null>(null);
@@ -202,6 +208,7 @@ export function PlayerTab({ jobs, onChanged, pick, onOpenMap, onPickSong }: Prop
         />
       </div>
 
+      {bars.length > 0 && <ChordControls ch={chords} />}
       {hasOriginal && (
         <div className="actions sheet-switch">
           {scoreList && scoreList.items.length > 1 && (
@@ -226,8 +233,9 @@ export function PlayerTab({ jobs, onChanged, pick, onOpenMap, onPickSong }: Prop
           score={score}
           bar={cur}
           loop={loopBars}
-          onPickBar={seekBar}
-          onSelect={selectLoop}
+          onPickBar={pickBar}
+          onSelect={dragBars}
+          chords={chords.map}
         />
       ) : score && score.measures.length > 0 ? (
         <ScoreSheet
@@ -236,12 +244,13 @@ export function PlayerTab({ jobs, onChanged, pick, onOpenMap, onPickSong }: Prop
           score={score}
           bar={cur}
           loop={loopBars}
-          onPickBar={seekBar}
-          onSelect={selectLoop}
+          onPickBar={pickBar}
+          onSelect={dragBars}
+          chords={chords.map}
         />
       ) : bars.length > 0 ? (
-        <BarGrid bars={bars} cur={cur} loop={loopBars} colors={colors} onPickBar={seekBar}
-          onSelect={selectLoop} />
+        <BarGrid bars={bars} cur={cur} loop={loopBars} colors={colors} onPickBar={pickBar}
+          onSelect={dragBars} chords={chords.map} />
       ) : (
         <div className="empty">송 맵이 없어 마디를 모릅니다. 송 맵에서 1마디 1박과 BPM 을 잡아 주세요.</div>
       )}
@@ -251,6 +260,7 @@ export function PlayerTab({ jobs, onChanged, pick, onOpenMap, onPickSong }: Prop
 
 /** 악보가 없을 때: 마디 칸. 구간 이름이 바뀌는 곳에서 줄을 바꾸고 구간 색을 칠한다. */
 function BarGrid({
+  chords,
   bars,
   cur,
   loop,
@@ -258,6 +268,8 @@ function BarGrid({
   onPickBar,
   onSelect,
 }: {
+  /** 마디 칸에 같이 적을 코드 */
+  chords?: ChordMap | null;
   bars: Bar[];
   cur: number;
   loop: { from: number; to: number } | null;
@@ -280,7 +292,7 @@ function BarGrid({
   const lo = drag.sel ? Math.min(drag.sel.a, drag.sel.b) : 0;
   const hi = drag.sel ? Math.max(drag.sel.a, drag.sel.b) : -1;
   return (
-    <div className={`panel bargrid${onSelect ? " selecting" : ""}`} {...(onSelect ? drag.props : {})}>
+    <div className={`panel bargrid${chords ? " with-chords" : ""}${onSelect ? " selecting" : ""}`} {...(onSelect ? drag.props : {})}>
       {groups.map((g) => (
         <div key={g.bars[0].bar} className="bargroup">
           <div className="meta bargroup-name" style={{ color: colorOf(colors, g.name) ?? undefined }}>
@@ -296,6 +308,13 @@ function BarGrid({
                 onClick={onSelect ? undefined : () => onPickBar(b.bar)}
               >
                 {b.bar}
+                {chords && (
+                  <b className="barcell-chord">
+                    {(chords[b.bar] ?? []).map((c, i) => (
+                      <span key={i}>{c || "–"}</span>
+                    ))}
+                  </b>
+                )}
               </div>
             ))}
           </div>

@@ -169,6 +169,16 @@ export interface ScoreItem {
   measures: number;
   active: boolean;
 }
+/** 마디별 코드 */
+export interface ChordDoc {
+  status: "idle" | "running" | "error";
+  error: string | null;
+  /** 찾아 둔 코드가 있는가 */
+  found: boolean;
+  /** 마디 번호 → [마디 전체] 또는 [앞 반, 뒤 반] */
+  bars: Record<string, string[]>;
+}
+
 export interface ScoreList {
   active: string | null;
   items: ScoreItem[];
