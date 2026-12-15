@@ -607,6 +607,7 @@ export function SongMapTab({ jobs, onChanged, pick, onChordsOpened }: Props) {
                   bars={bars}
                   bar={barAtTime(bars, engine.time)?.bar ?? 1}
                   map={map}
+                  engine={engine}
                   onSeek={(b) => {
                     const t = bars.find((x) => x.bar === b)?.start;
                     if (t != null) engine.seek(t);
@@ -640,6 +641,7 @@ export function SongMapTab({ jobs, onChanged, pick, onChordsOpened }: Props) {
             bars={bars}
             bar={barAtTime(bars, engine.time)?.bar ?? 1}
             map={map}
+            engine={engine}
             onSeek={(b) => {
               const t = bars.find((x) => x.bar === b)?.start;
               if (t != null) engine.seek(t);
