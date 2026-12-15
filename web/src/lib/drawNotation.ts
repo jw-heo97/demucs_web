@@ -54,6 +54,8 @@ interface Ev {
   open: boolean;
   /** 하이햇 닫기 표시(+) */
   closed: boolean;
+  /** 열자마자 닫기(o+) */
+  openClose: boolean;
   /** 기둥 사선 수 (더블 스트로크 1·2·3) */
   trem: number;
   buzz: boolean;
@@ -67,13 +69,14 @@ function events(m: NMeasure, feet: boolean): Ev[] {
     [...v].forEach((c, i) => {
       if (c === "-") return;
       const t = Math.round(i * st);
-      const e = byTick.get(t) ?? { tick: t, keys: [], accent: false, ghost: true, flam: false, open: false, closed: false, trem: 0, buzz: false };
+      const e = byTick.get(t) ?? { tick: t, keys: [], accent: false, ghost: true, flam: false, open: false, closed: false, openClose: false, trem: 0, buzz: false };
       if (!e.keys.includes(KEY[lane])) e.keys.push(KEY[lane]);
       if (c === ">") e.accent = true;
       if (c !== "g") e.ghost = false;
       if (c === "f") e.flam = true;
       if (c === "o") e.open = true;
       if (c === "+") e.closed = true;
+      if (c === "c") e.openClose = true;
       if (c >= "1" && c <= "3") e.trem = Math.max(e.trem, Number(c));
       if (c === "z") e.buzz = true;
       byTick.set(t, e);
@@ -188,7 +191,7 @@ function buildVoice(m: NMeasure, feet: boolean, solo: boolean) {
     });
     if (t.dots) Dot.buildAndAttach([n], { all: true });
     if (t.ev) {
-      const hat = t.ev.open ? "o" : t.ev.closed ? "+" : "";
+      const hat = t.ev.openClose ? "o+" : t.ev.open ? "o" : t.ev.closed ? "+" : "";
       // 악센트와 하이햇 o·+ 가 겹치면 한 줄에 나란히 — 위로 쌓으면 원본 위에 덮는 마디 그림에서 잘린다
       if (t.ev.accent && !hat) n.addModifier(new Articulation("a>").setPosition(feet ? 4 : 3), 0);
       if (hat) n.addModifier(new Annotation(t.ev.accent ? `${hat} >` : hat).setVerticalJustification(Annotation.VerticalJustify.TOP), 0);

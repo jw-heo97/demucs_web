@@ -144,12 +144,14 @@ export class DrumKit {
 
   /** 칸 하나: 기호대로 친다. len = 다음 타격까지(초) — 사선(더블 스트로크)과 버즈를 이 안에서 쪼갠다 */
   play(lane: Lane, sym: string, when: number, len = 0.25) {
-    const kind: Kind = lane === "hh" && sym === "o" ? "hho" : lane;
+    const kind: Kind = lane === "hh" && (sym === "o" || sym === "c") ? "hho" : lane;
     const vel = sym === ">" ? 1 : sym === "g" ? 0.22 : 0.68;
     if (sym === "f") this.hit(kind, Math.max(this.ctx.currentTime, when - 0.03), 0.3);
     const strokes = sym >= "1" && sym <= "3" ? 2 ** Number(sym) : sym === "z" ? Math.max(3, Math.round(Math.min(len, 0.3) / 0.03)) : 1;
     const gap = sym === "z" ? 0.03 : len / strokes;
     for (let i = 0; i < strokes; i++) this.hit(kind, when + i * gap, sym === "z" ? vel * 0.8 ** i : vel);
+    // 오픈클로즈(o+): 음표 길이의 절반에서 발로 닫는다
+    if (kind === "hho" && sym === "c") this.hit("hhp", when + len / 2, 0.4);
   }
 
   stop() {
