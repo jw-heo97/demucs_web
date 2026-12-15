@@ -458,3 +458,17 @@ button.danger { background: var(--err); }
 
 /* 악보 편집: 안 고친 마디를 열 때 시작 내용 고르기 */
 .start-pick { margin: 0 0 6px; padding: 6px 8px; border: 1px dashed var(--accent); border-radius: 8px; }
+
+/* 마디별 코드 */
+.chord-bar { margin: 4px 0 8px; }
+.chord-bar button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.bargrid.with-chords .barcell { width: 118px; height: 46px; flex-direction: column; justify-content: center; line-height: 1.25; font-size: .68rem; }
+.barcell-chord { display: flex; gap: 6px; justify-content: center; min-height: 1.25em; max-width: 100%; overflow: hidden; white-space: nowrap;
+  color: var(--text); font-size: .82rem; font-weight: 700; }
+/* 악보: 음표·글자와 겹치지 않게 오선 아래 빈 자리에 적는다. 색은 종이 색에 맞춘다 (악보 그림은 어두운 화면에서 뒤집힌다) */
+.chord-label { position: absolute; left: 0; right: 0; bottom: 0; display: flex; pointer-events: none; line-height: 1.2; white-space: nowrap;
+  color: #1d4ed8; font-size: clamp(9px, 1.25vw, 14px); }
+.chord-label b { flex: 1 1 50%; min-width: 0; padding-left: 3px; font-weight: 700; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .score-page .chord-label { color: #93c5fd; }
+}

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import type { DrawResult } from "../lib/drawNotation";
 import { pageLayout, type Notation } from "../lib/notation";
 import type { ScoreData } from "../types";
+import { ChordLabel, type ChordMap } from "./Chords";
 import { useBarDrag, useSwipePages } from "./ScoreView";
 
 /** 쪽 비율 (A4 세로) */
@@ -17,6 +18,7 @@ const PAGE_H = Math.round(PAGE_W * 1.414);
  * 폰처럼 좁으면 쪽 대신 한 줄 2마디로 이어서 그린다.
  */
 export function NotationView({
+  chords,
   notation,
   bar,
   loop,
@@ -30,6 +32,8 @@ export function NotationView({
   popup,
   onLines,
 }: {
+  /** 마디 위에 얹을 코드 */
+  chords?: ChordMap | null;
   notation: Notation;
   /** 지금 음원 마디 */
   bar: number;
@@ -180,7 +184,9 @@ export function NotationView({
                   width: `${(b.w / res.width) * 100}%`,
                   height: `${(b.h / res.height) * 100}%`,
                 }}
-              />
+              >
+                <ChordLabel names={chords?.[b.bar]} />
+              </div>
             );
           })}
         {res && popBox && (

@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 
 import access
+import chords
 import downloader
 import lock as song_lock
 import notation
@@ -923,6 +924,43 @@ def notation_restore(job_id: str, payload: dict = Body(...)):
         return notation.restore(_score_dir(job_id), int(payload.get("index", -1)))
     except (notation.NotationError, OSError, ValueError) as e:
         raise HTTPException(400, str(e)) from e
+
+
+# --- 마디별 코드 (_chords.json, app/chords.py) ---
+def _chords_view(job) -> dict:
+    doc = chords.load(job.out_dir)
+    return {**chords.status(job.id), "found": doc is not None,
+            "bars": chords.by_bar(doc["segs"], job.bars or [], job.duration) if doc else {}}
+
+
+@app.get("/api/jobs/{job_id}/chords")
+def get_chords(job_id: str):
+    """지금 송 맵의 마디 번호 → 코드 1~2개."""
+    return _chords_view(_require_job(job_id, done=True))
+
+
+@app.post("/api/jobs/{job_id}/chords/detect", status_code=202)
+def detect_chords(job_id: str):
+    """베이스·other 트랙에서 찾는다 (뒤에서 돈다). 직접 고친 마디는 그대로 둔다."""
+    job = _require_job(job_id, done=True)
+    d = job.out_dir
+    try:
+        chords.start(job.id, d, store._find_stem(d, "bass"), store._find_stem(d, "other"),
+                     [dict(b) for b in job.bars or []], job.duration)
+    except chords.ChordError as e:
+        raise HTTPException(400, str(e)) from e
+    return _chords_view(job)
+
+
+@app.put("/api/jobs/{job_id}/chords/{bar}")
+def edit_chords(job_id: str, bar: int, payload: dict = Body(...)):
+    """{chords: ["Gm7"] | ["Gm7", "C7"] | []} — 한 마디를 고친다."""
+    job = _require_job(job_id, done=True)
+    try:
+        chords.edit(job.out_dir, job.bars or [], job.duration, bar, payload.get("chords"))
+    except chords.ChordError as e:
+        raise HTTPException(400, str(e)) from e
+    return _chords_view(job)
 
 
 # --- 원본 악보 위 펜 필기 (_score_ink.json) ---
