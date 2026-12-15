@@ -188,9 +188,10 @@ function buildVoice(m: NMeasure, feet: boolean, solo: boolean) {
     });
     if (t.dots) Dot.buildAndAttach([n], { all: true });
     if (t.ev) {
-      if (t.ev.accent) n.addModifier(new Articulation("a>").setPosition(feet ? 4 : 3), 0);
-      if (t.ev.open) n.addModifier(new Annotation("o").setVerticalJustification(Annotation.VerticalJustify.TOP), 0);
-      if (t.ev.closed) n.addModifier(new Annotation("+").setVerticalJustification(Annotation.VerticalJustify.TOP), 0);
+      const hat = t.ev.open ? "o" : t.ev.closed ? "+" : "";
+      // 악센트와 하이햇 o·+ 가 겹치면 한 줄에 나란히 — 위로 쌓으면 원본 위에 덮는 마디 그림에서 잘린다
+      if (t.ev.accent && !hat) n.addModifier(new Articulation("a>").setPosition(feet ? 4 : 3), 0);
+      if (hat) n.addModifier(new Annotation(t.ev.accent ? `${hat} >` : hat).setVerticalJustification(Annotation.VerticalJustify.TOP), 0);
       if (t.ev.ghost) Parenthesis.buildAndAttach([n]);
       if (t.ev.trem) n.addModifier(new Tremolo(t.ev.trem), 0);
       if (t.ev.buzz) n.addModifier(new Annotation("z").setVerticalJustification(feet ? Annotation.VerticalJustify.BOTTOM : Annotation.VerticalJustify.TOP), 0);

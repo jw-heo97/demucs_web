@@ -150,6 +150,14 @@ docker compose exec -it agent claude
 구간 이름, 못갖춘마디). 작업 순서는 스킬 [agent/workspace/.claude/skills/drum-score-video](agent/workspace/.claude/skills/drum-score-video/SKILL.md),
 안전장치는 훅([agent/runner.py](agent/runner.py)): score 도구만 허용, 마디 수 검산이 틀리면 저장 거부, 결과 보고 없이 끝내기 거부.
 
+### 드럼 소리로 미리 듣기
+
+편집 칸의 `🥁 미리 듣기` 는 고른 마디를 드럼 소리로 되풀이한다 (100·75·50%). 듣는 동안 칸을 고치면 바로 바뀌고, 칸을 찍거나
+악기 이름을 눌러도 소리가 난다(`찍을 때 소리` 로 끈다). 소리는 녹음이 아니라 브라우저에서 만든다
+([drumSynth.ts](web/src/lib/drumSynth.ts)). 곡을 재생하면 멈춘다.
+
+하이햇은 `o`(열림)·`+`(닫힘), 탐은 ST·MT·LT 로 보인다. 저장 형식의 탐 이름은 `t1`·`t2`·`ft` 그대로다.
+
 ### 손으로 그려 고치기 (아이패드 펜)
 
 송 맵 → 악보 편집 → `✏ 편집` → 마디를 누르면 그 마디 아래에 편집 칸이 뜬다. `✍ 그리기`(고른 마디들) 나 `✍ 이 줄`(그 줄 전체,

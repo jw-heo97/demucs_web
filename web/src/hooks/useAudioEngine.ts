@@ -101,6 +101,14 @@ export function tracksOf(job: Job, subdiv: 1 | 2 = 1): Track[] {
  */
 const liveEngines = new Set<{ stop: () => void }>();
 
+/** 엔진이 아닌 소리(악보 미리 듣기)도 같은 규칙에 넣는다: 다른 곳을 멈추고, 곡이 재생되면 stop 이 불린다 */
+export function joinEngines(stop: () => void): () => void {
+  liveEngines.forEach((e) => e.stop());
+  const me = { stop };
+  liveEngines.add(me);
+  return () => void liveEngines.delete(me);
+}
+
 /**
  * 여러 스템을 동시에 재생하는 엔진.
  *
