@@ -5,7 +5,7 @@ import { api } from "../api";
 import type { Track, useAudioEngine } from "../hooks/useAudioEngine";
 import { OFFSET_LIMIT, useClickOffset, useLiveMetronome, useSubdiv } from "../hooks/useLiveMetronome";
 import { useSectionVoice } from "../hooks/useSectionVoice";
-import { audioCtx, metroOut, scheduleClick, type ClickHandle } from "../lib/audioCtx";
+import { closeMic, openMic, audioCtx, metroOut, scheduleClick, type ClickHandle } from "../lib/audioCtx";
 import type { Bar } from "../types";
 import { atSongStart, barAtTime, countInLead, nextBeatAfter, stepOf } from "../lib/songmap";
 import { clock } from "../lib/time";
@@ -132,9 +132,7 @@ export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, co
     setHint("");
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      });
+      stream = await openMic();
     } catch {
       setHint("마이크를 쓸 수 없습니다. 브라우저의 마이크 권한을 확인해 주세요.");
       return;
@@ -168,7 +166,7 @@ export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, co
     const done = new Promise<void>((res) => (r.mr.onstop = () => res()));
     r.mr.stop();
     await done;
-    r.stream.getTracks().forEach((t) => t.stop());
+    closeMic(r.stream);
     const blob = new Blob(r.chunks, { type: r.mr.mimeType || "audio/webm" });
     if (blob.size < 1000) {
       setNote("");
@@ -184,7 +182,7 @@ export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, co
     const r = rec.current;
     if (r) {
       r.mr.stop();
-      r.stream.getTracks().forEach((t) => t.stop());
+      closeMic(r.stream);
       rec.current = null;
     }
   }, []);
