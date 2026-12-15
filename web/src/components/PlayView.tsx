@@ -283,7 +283,7 @@ export function PlayView({
               {!locked && <button className="ghost" onClick={loop.clear}>반복 해제</button>}
             </>
           ) : locked ? (
-            "재생·이동·속도는 방을 연 사람이 정합니다. 음소거와 볼륨은 내 기기에만 적용됩니다"
+            "재생·이동·속도·음소거·솔로는 방을 연 사람이 정합니다. 볼륨만 내 기기에 따로 적용됩니다"
           ) : (
             "마디를 누르거나 ← → 키로 이동 · 구간 반복을 켜면 마디를 끌어 반복 구간을 고를 수 있습니다"
           )}

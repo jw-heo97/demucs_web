@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BASE } from "../api";
 import type { Measure } from "../lib/micCalib";
-import { ServerClock, deviceLabel, type RoomState, type Transport } from "../lib/ensemble";
+import { ServerClock, deviceLabel, type RoomMix, type RoomState, type Transport } from "../lib/ensemble";
 
 const SS_ID = "ensemble.id";
 const SS_JOINED = "ensemble.joined";
@@ -148,6 +148,11 @@ export function useRoom() {
     /** 방의 상태를 바꾼다 (방장만). 내 화면은 서버를 기다리지 않고 먼저 바꾼다 */
     set: (transport: Transport) => {
       if (send({ t: "set", transport })) setRoom((r) => r && { ...r, transport });
+    },
+    /** 음소거·솔로 (방장만) */
+    flipMix: (which: keyof RoomMix, key: string, on: boolean) => {
+      if (!send({ t: "mix", which, key, on })) return;
+      setRoom((r) => r && { ...r, mix: { ...r.mix, [which]: [...r.mix[which].filter((k) => k !== key), ...(on ? [key] : [])] } });
     },
     status: useCallback((s: Record<string, unknown>) => {
       const ws = wsRef.current;

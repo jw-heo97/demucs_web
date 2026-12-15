@@ -68,6 +68,8 @@ class Room:
         self.seq = 0
         self.empty_since: Optional[float] = None
         self.transport = {"song": None, "pos": 0.0, "rate": 1.0, "loop": None, "count": 4, "play": None}
+        # 음소거·솔로한 트랙 이름. transport 와 따로 둔다 — 재생 중에 바꿔도 재생 약속을 건드리지 않게
+        self.mix = {"muted": [], "solo": []}
 
 
 _JOB_ID = re.compile(r"[0-9a-f]{6,32}")
@@ -80,6 +82,15 @@ def _num(v, lo: float, hi: float) -> float:
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not lo <= v <= hi:
         raise ValueError("숫자가 범위를 벗어났습니다.")
     return float(v)
+
+
+def change_mix(mix: dict, d: dict) -> dict:
+    """버튼 하나(트랙 key 의 음소거 또는 솔로)만 바꾼다 — 연달아 눌러도 앞의 것이 사라지지 않게"""
+    which, key, on = d.get("which"), d.get("key"), d.get("on")
+    if which not in ("muted", "solo") or not isinstance(key, str) or not 0 < len(key) <= 60 or not isinstance(on, bool):
+        raise ValueError("음소거·솔로 요청이 올바르지 않습니다.")
+    keys = [k for k in mix[which] if k != key] + ([key] if on else [])
+    return {**mix, which: keys[-40:]}
 
 
 def parse_transport(d: dict) -> dict:
@@ -120,7 +131,7 @@ def _state(cid: str) -> dict:
         "canTake": me is not None and host is None and away,
         "me": me.n if me else None, "isHost": cid == r.host,
         "members": [m.public() for m in r.members.values()],
-        "transport": r.transport,
+        "transport": r.transport, "mix": r.mix,
     }}
 
 
@@ -257,6 +268,8 @@ async def endpoint(ws: WebSocket) -> None:
                     if tr["song"] and access.job_guard and not access.job_guard(tr["song"], who, dv):
                         raise ValueError("볼 수 없는 곡입니다.")
                     room.transport = tr
+                elif t == "mix":
+                    room.mix = change_mix(room.mix, m)
                 elif t == "measure":
                     # 마이크로 맞추기: 모든 기기가 이 순서로 차례차례 소리를 낸다 (web/src/lib/micCalib.ts)
                     if room.transport["play"]:
