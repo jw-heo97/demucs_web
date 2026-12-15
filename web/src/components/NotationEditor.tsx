@@ -31,6 +31,8 @@ import { DrawPad } from "./DrawPad";
 import { NotationView } from "./NotationView";
 import { MeasurePatch, PATCH_SPAN, ScoreCrop, ScoreSheet, measureOfBar, patchDeco } from "./ScoreView";
 
+/** 편집 칸에 한 번에 띄울 수 있는 마디 수 */
+const VIEWS = [1, 4, 8];
 /** 칸과 단추에 보이는 글자 (저장은 한 글자) */
 const symText = (s: string) => (s === "c" ? "o+" : s);
 const SYM_LABEL: Record<string, string> = {
@@ -84,6 +86,8 @@ export function NotationEditor({
   const [msg, setMsg] = useState("");
   const [tool, setTool] = useState("x");
   const [clip, setClip] = useState<NMeasure[] | null>(null);
+  const latest = useRef<Notation | null | undefined>(null);
+  latest.current = nt;
   const undo = useRef<Notation[]>([]);
   const redo = useRef<Notation[]>([]);
   const has = job.files.some((f) => f.rel === "_notation.json");
@@ -227,6 +231,22 @@ export function NotationEditor({
 
   const cur = sel ? nt?.measures[sel.from - 1] ?? null : null;
 
+  // ---- 한 번에 띄우는 마디 수. 여러 마디면 sel 은 그 안에서 지금 다루는 마디다 ----
+  const [view, setView] = useState(() => {
+    const v = Number(localStorage.getItem("notation.view"));
+    return VIEWS.includes(v) ? v : 1;
+  });
+  const [winTop, setWinTop] = useState<number | null>(null);
+  // 고른 마디가 띄운 범위를 벗어나면 그 마디부터 다시 띄운다
+  const top = !sel ? 0 : winTop != null && sel.from >= winTop && sel.from < winTop + view ? winTop : sel.from;
+  useEffect(() => setWinTop(top || null), [top]);
+  const shown = nt && sel ? Array.from({ length: Math.min(view, nt.measures.length - top + 1) }, (_, i) => top + i) : [];
+  /** 마디 b 로 — 띄운 범위도 정할 때는 from */
+  const go = (b: number, from?: number) => {
+    if (from != null) setWinTop(from);
+    setSel({ from: b, to: b });
+  };
+
   // 원본 악보의 그 마디를 AI 가 받아 적어 칸을 채운다 — 제안일 뿐이라 '고친 마디'(덮개)로 치지 않는다
   async function readFromScore(b: number) {
     const m = nt?.measures[b - 1];
@@ -239,16 +259,19 @@ export function NotationEditor({
     try {
       const r = await api.readMeasure(job.id, b, m.beats, m.unit, m.steps);
       const got = r.measures?.[0];
-      if (got) {
+      // 읽는 동안 이 마디를 직접 고쳤으면 그대로 둔다
+      const kept = latest.current?.measures[b - 1] !== m;
+      if (got && !kept) {
         update((prev) => {
           const ms = prev.measures.slice();
           const old = ms[b - 1];
+          if (old !== m) return prev;
           ms[b - 1] = { ...old, steps: got.steps, lanes: got.lanes, simile: false, divs: undefined };
           return { ...prev, measures: ms };
         });
         setDecided((d) => new Set(d).add(b));
       }
-      setReadNote({ bar: b, text: `원본에서 읽음 (${r.seconds ?? Math.round((Date.now() - t0) / 1000)}초)${r.note ? ` — ${r.note}` : ""}` });
+      setReadNote(kept ? { bar: b, text: "읽는 동안 고치신 내용이 있어 그대로 뒀습니다" } : { bar: b, text: `원본에서 읽음 (${r.seconds ?? Math.round((Date.now() - t0) / 1000)}초)${r.note ? ` — ${r.note}` : ""}` });
     } catch (e) {
       setReadNote({ bar: b, text: `원본에서 읽지 못했습니다: ${(e as Error).message}` });
     } finally {
@@ -267,24 +290,32 @@ export function NotationEditor({
   const mismatch = useMismatch(nt ?? null, bars);
   const lanesShown = useMemo<Lane[]>(() => {
     if (!cur) return [];
-    const used = new Set(Object.keys(cur.lanes) as Lane[]);
+    // 여러 마디를 띄우면 줄이 서로 맞게 모두 같은 악기를 보인다
+    const used = new Set(nt!.measures.slice(top - 1, top - 1 + view).concat(cur).flatMap((m) => Object.keys(m.lanes) as Lane[]));
     const base: Lane[] = ["cr", "hh", "sn", "t1", "t2", "ft", "bd", "hhp"];
     return LANES.map((l) => l.key).filter((k) => used.has(k) || base.includes(k) || extraLanes.includes(k));
-  }, [cur, extraLanes]);
+  }, [nt, cur, top, view, extraLanes]);
 
   // ---- 드럼 소리로 미리 듣기: 고른 마디들을 되풀이 ----
   const [speed, setSpeed] = useState(1);
   const [hitSound, setHitSound] = useState(() => localStorage.getItem("notation.hitSound") !== "0");
   const grid = useRef<HTMLDivElement | null>(null);
+  // 들을 범위: 끌어 고른 마디들, 아니면 띄운 마디 전부
+  const ranged = !!sel && sel.to > sel.from;
+  const hearFrom = ranged ? sel!.from : top;
+  const hearTo = ranged ? sel!.to : top + shown.length - 1;
   const preview = useDrumPreview({
-    measures: sel && nt ? nt.measures.slice(sel.from - 1, sel.to) : [],
-    bpm: (i) => (bars[(sel?.from ?? 1) - 1 + i]?.bpm || map?.bpm || nt?.tempo || 120) * speed,
+    measures: sel && nt ? nt.measures.slice(hearFrom - 1, hearTo) : [],
+    bpm: (i) => (bars[hearFrom - 1 + i]?.bpm || map?.bpm || nt?.tempo || 120) * speed,
     // 매 화면마다 편집기를 다시 그리지 않게 지금 칸 표시만 직접 바꾼다
-    onTick: (at) =>
-      grid.current?.querySelectorAll<HTMLElement>("[data-t0]").forEach((el) => {
-        const on = !!at && at.i === 0 && at.tick >= Number(el.dataset.t0) && at.tick < Number(el.dataset.t1);
+    onTick: (at) => {
+      const now = at ? grid.current?.querySelector(`[data-m="${hearFrom + at.i}"]`) : null;
+      grid.current?.querySelectorAll("[data-now]").forEach((el) => now?.contains(el) || el.removeAttribute("data-now"));
+      now?.querySelectorAll<HTMLElement>("[data-t0]").forEach((el) => {
+        const on = at!.tick >= Number(el.dataset.t0) && at!.tick < Number(el.dataset.t1);
         if (on !== el.hasAttribute("data-now")) el.toggleAttribute("data-now", on);
-      }),
+      });
+    },
   });
   // 듣는 중에 다른 마디를 고르면 그 마디를, 편집 칸이 닫히면 멈춘다
   const previewOn = editing && !!sel && !draw;
@@ -293,7 +324,7 @@ export function NotationEditor({
     if (previewOn) preview.start();
     else preview.stop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewOn, sel?.from, sel?.to, speed]);
+  }, [previewOn, hearFrom, hearTo, speed]);
 
   // 키보드: ← → 마디 이동, Ctrl+Z / Ctrl+Y
   useEffect(() => {
@@ -317,8 +348,10 @@ export function NotationEditor({
           setDirty(true);
         }
       } else if (sel && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
-        const n = Math.max(1, Math.min(nt.measures.length, sel.from + (e.key === "ArrowLeft" ? -1 : 1)));
-        setSel({ from: n, to: n });
+        const left = e.key === "ArrowLeft";
+        const n = Math.max(1, Math.min(nt.measures.length, sel.from + (left ? -1 : 1)));
+        // 띄운 범위를 벗어나면 앞뒤 묶음으로 넘긴다
+        go(n, n < top ? Math.max(1, top - view) : n >= top + view ? n : top);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -437,6 +470,138 @@ export function NotationEditor({
     },
   };
 
+  const addLane = (
+    <div className="ntrow">
+      <div className="ntlane" />
+      <select
+        className="ntadd"
+        value=""
+        onChange={(e) => e.target.value && setExtraLanes((v) => [...v, e.target.value as Lane])}
+      >
+        <option value="">+ 악기</option>
+        {LANES.filter((l) => !lanesShown.includes(l.key)).map((l) => (
+          <option key={l.key} value={l.key}>
+            {l.label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+
+  // 마디 하나의 칸. 박마다 블록 — 블록마다 나누기(16분·셋잇단…)를 따로 고른다
+  const gridOf = (bn: number) => {
+    const m0 = nt.measures[bn - 1];
+    if (!m0) return null;
+    const editCell = (f: (m: NMeasure) => NMeasure) => {
+      if (view > 1) go(bn);
+      editMeasure(bn, f);
+    };
+    return (
+                    <div className="ntgrid" data-m={bn} style={{ ["--beats" as string]: m0.beats }}>
+            <div className="ntrow ntdivs">
+              <div className="ntlane">박</div>
+              {Array.from({ length: m0.beats }, (_, b) => {
+                const d = beatDiv(m0, b);
+                const nextD = BEAT_DIVS[(BEAT_DIVS.indexOf(d as (typeof BEAT_DIVS)[number]) + 1) % BEAT_DIVS.length];
+                return (
+                  <button
+                    key={b}
+                    className={`ghost ntdiv${d === 3 || d === 6 ? " trip" : ""}`}
+                    onClick={() => editCell( (m) => setBeatDiv(m, b, nextD))}
+                    title={`${b + 1}박: ${BEAT_DIV_LABEL[d] ?? d} — 누르면 ${BEAT_DIV_LABEL[nextD]}`}
+                  >
+                    {b + 1}박 · {BEAT_DIV_LABEL[d] ?? d}
+                  </button>
+                );
+              })}
+            </div>
+            {lanesShown.map((lane) => (
+              <div key={lane} className={`ntrow${FEET.includes(lane) ? " feet" : ""}`}>
+                <button
+                  className="ntlane"
+                  title={`${LANES.find((l) => l.key === lane)?.label} — 누르면 소리`}
+                  onClick={() => preview.hit(lane, "x")}
+                >
+                  {LANES.find((l) => l.key === lane)?.short}
+                </button>
+                {Array.from({ length: m0.beats }, (_, b) => {
+                  const d = beatDiv(m0, b);
+                  const B = beatTicks(m0);
+                  return (
+                    <div key={b} className="ntbeat">
+                      {Array.from({ length: d }, (_, k) => {
+                        const tick = b * B + (k * B) / d;
+                        const idx = tick / stepTicks(m0);
+                        const c = Number.isInteger(idx) ? m0.lanes[lane]?.[idx] ?? "-" : "-";
+                        // 누르면 가장 잘게 나눈 마디에서 고치고, 다시 줄인다 (박마다 다른 나누기가 담기게)
+                        const put = (f: (now: string) => string) => {
+                          // 되풀이해 듣는 중이면 곧 그 자리에서 들린다
+                          if (hitSound && !preview.playing && f(c) !== "-") preview.hit(lane, f(c));
+                          editCell( (m) => {
+                            const fm = toFine(m);
+                            const i = Math.round(tick / stepTicks(fm));
+                            return compact(setCell(fm, lane, i, f(fm.lanes[lane]?.[i] ?? "-")));
+                          });
+                        };
+                        return (
+                          <button
+                            key={k}
+                            data-t0={tick}
+                            data-t1={tick + B / d}
+                            className={`ntcell${c !== "-" ? " hit" : ""}${k === 0 ? " beat" : ""}`}
+                            onClick={() =>
+                              put((now) => {
+                                const want = "o+c".includes(tool) && lane !== "hh" ? "x" : tool;
+                                return now === want ? "-" : want;
+                              })
+                            }
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              put((now) => nextSymbol(lane, now));
+                            }}
+                          >
+                            {c === "-" ? "" : symText(c)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+            {view === 1 && addLane}
+          </div>
+    );
+  };
+
+  // 원본 악보와 고친 모양을 나란히 (원본 악보가 있을 때)
+  const compareOf = (b: number, maxH: string) => {
+    const k = original ? measureOfBar(score!, b) : null;
+    const m = nt.measures[b - 1];
+    if (k == null || !m) return null;
+    const sm = score!.measures[k];
+    const h = sm.bot - sm.top;
+    const pa = (sm.x1 - sm.x0 - h * 0.12) / (h * PATCH_SPAN);
+    return (
+      <div className="measure-compare">
+        <div>
+          <div className="meta">원본</div>
+          <ScoreCrop score={score!} mi={k} maxH={maxH} />
+        </div>
+        <div>
+          <div className="meta">
+            {view > 1
+              ? m.edited ? "고친 모양" : "아직 안 고침"
+              : m.edited ? "고친 모양 (원본 위에 이렇게 덮입니다)" : "고친 모양 — 아직 안 고침 (원본 그대로 보입니다)"}
+          </div>
+          <div className="ink-zoom-box patch-preview" style={{ width: `min(100%, calc(${maxH} * ${pa}))`, aspectRatio: `${pa}` }}>
+            <MeasurePatch m={m} aspect={pa} deco={patchDeco(score!, k, nt, b)} />
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   const editorBody = editing && cur && canEdit && (draw ? (
           <DrawPad
             key={`${draw.from}-${draw.to}`}
@@ -478,16 +643,30 @@ export function NotationEditor({
             </div>
           )}
           <div className="actions" style={{ marginTop: 0 }}>
-            <button className="ghost" onClick={() => n > 1 && setSel({ from: n - 1, to: n - 1 })} disabled={n <= 1}>◀</button>
+            <button className="ghost" onClick={() => go(Math.max(1, top - view), Math.max(1, top - view))} disabled={top <= 1} aria-label="앞으로">◀</button>
             <b>
-              {sel!.from}
-              {sel!.to > sel!.from ? `~${sel!.to}` : ""}마디
+              {view > 1 ? top : sel!.from}
+              {view > 1 ? (shown.length > 1 ? `~${top + shown.length - 1}` : "") : ranged ? `~${sel!.to}` : ""}마디
             </b>
-            <button className="ghost" onClick={() => n < nt.measures.length && setSel({ from: n + 1, to: n + 1 })} disabled={n >= nt.measures.length}>▶</button>
+            <button className="ghost" onClick={() => go(top + view, top + view)} disabled={top + view > nt.measures.length} aria-label="뒤로">▶</button>
+            <label className="inline">
+              보기
+              <select
+                value={view}
+                onChange={(e) => {
+                  setView(Number(e.target.value));
+                  localStorage.setItem("notation.view", e.target.value);
+                }}
+              >
+                {VIEWS.map((v) => (
+                  <option key={v} value={v}>{v}마디</option>
+                ))}
+              </select>
+            </label>
             <button
               className={`ghost${preview.playing ? " on" : ""}`}
               onClick={() => (preview.playing ? preview.stop() : preview.start())}
-              title="이 마디의 칸을 드럼 소리로 되풀이해 들려줍니다. 듣는 동안 고치면 바로 바뀝니다"
+              title="고른(띄운) 마디의 칸을 드럼 소리로 되풀이해 들려줍니다. 듣는 동안 고치면 바로 바뀝니다"
             >
               {preview.playing ? "■ 멈추기" : "🥁 미리 듣기"}
             </button>
@@ -514,6 +693,7 @@ export function NotationEditor({
             </button>
             <button className="ghost" onClick={() => setSel(null)} aria-label="닫기" title="닫기">✕</button>
             <span className="meta">|</span>
+            {view > 1 && <b className="nt-target">{ranged ? `${sel!.from}~${sel!.to}` : n}마디</b>}
             <label className="inline">
               박자
               <select
@@ -549,7 +729,7 @@ export function NotationEditor({
             </label>
           </div>
 
-          <div className="actions" style={{ marginTop: 4 }}>
+          <div className={`actions nt-syms${view > 1 ? " stick" : ""}`} style={{ marginTop: 4 }}>
             <span className="meta">넣을 기호</span>
             {["x", ">", "g", "f", "o", "+", "c", "1", "2", "3", "z", "-"].map((s) => (
               <button key={s} className={`ghost sym${tool === s ? " on" : ""}`} onClick={() => setTool(s)} title={SYM_LABEL[s]}>
@@ -569,94 +749,26 @@ export function NotationEditor({
             </label>
           </div>
 
-          {/* 박마다 블록 — 블록마다 나누기(16분·셋잇단…)를 따로 고른다 */}
-          <div className="ntgrid" ref={grid} style={{ ["--beats" as string]: cur.beats }}>
-            <div className="ntrow ntdivs">
-              <div className="ntlane">박</div>
-              {Array.from({ length: cur.beats }, (_, b) => {
-                const d = beatDiv(cur, b);
-                const nextD = BEAT_DIVS[(BEAT_DIVS.indexOf(d as (typeof BEAT_DIVS)[number]) + 1) % BEAT_DIVS.length];
-                return (
-                  <button
-                    key={b}
-                    className={`ghost ntdiv${d === 3 || d === 6 ? " trip" : ""}`}
-                    onClick={() => editMeasure(n, (m) => setBeatDiv(m, b, nextD))}
-                    title={`${b + 1}박: ${BEAT_DIV_LABEL[d] ?? d} — 누르면 ${BEAT_DIV_LABEL[nextD]}`}
-                  >
-                    {b + 1}박 · {BEAT_DIV_LABEL[d] ?? d}
-                  </button>
-                );
-              })}
-            </div>
-            {lanesShown.map((lane) => (
-              <div key={lane} className={`ntrow${FEET.includes(lane) ? " feet" : ""}`}>
-                <button
-                  className="ntlane"
-                  title={`${LANES.find((l) => l.key === lane)?.label} — 누르면 소리`}
-                  onClick={() => preview.hit(lane, "x")}
-                >
-                  {LANES.find((l) => l.key === lane)?.short}
-                </button>
-                {Array.from({ length: cur.beats }, (_, b) => {
-                  const d = beatDiv(cur, b);
-                  const B = beatTicks(cur);
-                  return (
-                    <div key={b} className="ntbeat">
-                      {Array.from({ length: d }, (_, k) => {
-                        const tick = b * B + (k * B) / d;
-                        const idx = tick / stepTicks(cur);
-                        const c = Number.isInteger(idx) ? cur.lanes[lane]?.[idx] ?? "-" : "-";
-                        // 누르면 가장 잘게 나눈 마디에서 고치고, 다시 줄인다 (박마다 다른 나누기가 담기게)
-                        const put = (f: (now: string) => string) => {
-                          // 되풀이해 듣는 중이면 곧 그 자리에서 들린다
-                          if (hitSound && !preview.playing && f(c) !== "-") preview.hit(lane, f(c));
-                          editMeasure(n, (m) => {
-                            const fm = toFine(m);
-                            const i = Math.round(tick / stepTicks(fm));
-                            return compact(setCell(fm, lane, i, f(fm.lanes[lane]?.[i] ?? "-")));
-                          });
-                        };
-                        return (
-                          <button
-                            key={k}
-                            data-t0={tick}
-                            data-t1={tick + B / d}
-                            className={`ntcell${c !== "-" ? " hit" : ""}${k === 0 ? " beat" : ""}`}
-                            onClick={() =>
-                              put((now) => {
-                                const want = "o+c".includes(tool) && lane !== "hh" ? "x" : tool;
-                                return now === want ? "-" : want;
-                              })
-                            }
-                            onContextMenu={(e) => {
-                              e.preventDefault();
-                              put((now) => nextSymbol(lane, now));
-                            }}
-                          >
-                            {c === "-" ? "" : symText(c)}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
-            <div className="ntrow">
-              <div className="ntlane" />
-              <select
-                className="ntadd"
-                value=""
-                onChange={(e) => e.target.value && setExtraLanes((v) => [...v, e.target.value as Lane])}
-              >
-                <option value="">+ 악기</option>
-                {LANES.filter((l) => !lanesShown.includes(l.key)).map((l) => (
-                  <option key={l.key} value={l.key}>
-                    {l.label}
-                  </option>
+          <div ref={grid} className={view > 1 ? "nt-multi" : undefined}>
+            {view > 1 ? (
+              <>
+              <div className="nt-blocks">
+                {shown.map((b) => (
+                  <div key={b} className={`nt-block${b >= sel!.from && b <= sel!.to ? " on" : ""}`}>
+                    <button className="ghost nt-head" onClick={() => go(b)} title="이 마디를 고릅니다 — 박자·칸 나누기·복사 같은 단추가 이 마디에 적용됩니다">
+                      <b>{b}</b>
+                      <span className="meta">{nt.measures[b - 1].section ?? ""}{nt.measures[b - 1].simile ? " %" : ""}</span>
+                    </button>
+                    {compareOf(b, "14vh")}
+                    {gridOf(b)}
+                  </div>
                 ))}
-              </select>
-            </div>
+              </div>
+                {addLane}
+              </>
+            ) : (
+              gridOf(n)
+            )}
           </div>
 
           <div className="actions" style={{ marginTop: 6 }}>
@@ -724,34 +836,14 @@ export function NotationEditor({
         onSelect={editing ? (a, b) => setSel({ from: a, to: b }) : undefined}
         follow={!editing || !sel}
         onLines={setLines}
-        popupBar={editing && cur && canEdit ? (draw ? draw.from : sel!.from) : null}
+        popupBar={editing && cur && canEdit ? (draw ? draw.from : view > 1 ? top : sel!.from) : null}
         popup={editorBody}
       />
       )}
       {original && editorBody && createPortal(
         <div className="ink-zoom-back" onPointerDown={(e) => e.target === e.currentTarget && !draw && setSel(null)}>
-          <div className="ink-zoom measure-modal">
-            {!draw && (() => {
-              const k = measureOfBar(score!, sel!.from);
-              if (k == null) return null;
-              const sm = score!.measures[k];
-              const h = sm.bot - sm.top;
-              const pa = (sm.x1 - sm.x0 - h * 0.12) / (h * PATCH_SPAN);
-              return (
-                <div className="measure-compare">
-                  <div>
-                    <div className="meta">원본</div>
-                    <ScoreCrop score={score!} mi={k} maxH="26vh" />
-                  </div>
-                  <div>
-                    <div className="meta">{cur!.edited ? "고친 모양 (원본 위에 이렇게 덮입니다)" : "고친 모양 — 아직 안 고침 (원본 그대로 보입니다)"}</div>
-                    <div className="ink-zoom-box patch-preview" style={{ width: `min(100%, calc(26vh * ${pa}))`, aspectRatio: `${pa}` }}>
-                      <MeasurePatch m={cur!} aspect={pa} deco={nt ? patchDeco(score!, k, nt, sel!.from) : undefined} />
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
+          <div className={`ink-zoom measure-modal${view > 1 && !draw ? " wide" : ""}`}>
+            {!draw && view === 1 && compareOf(sel!.from, "26vh")}
             {editorBody}
           </div>
         </div>,

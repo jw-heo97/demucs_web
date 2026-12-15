@@ -441,6 +441,27 @@ button.danger { background: var(--err); }
 .ntcell.beat { border-left: 2px solid var(--muted); }
 .ntcell.hit { background: var(--accent); color: #fff; border-color: var(--accent); }
 button.ntlane { background: none; border: 0; padding: 0; min-height: 0; justify-content: flex-start; cursor: pointer; }
+/* 여러 마디 띄우기: 폭에 따라 한 줄에 1·2·4마디 */
+.measure-modal.wide { width: min(100%, 2000px); }
+.nt-multi { container-type: inline-size; margin-top: 8px; }
+.nt-blocks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+@container (min-width: 700px) { .nt-blocks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (min-width: 1300px) { .nt-blocks { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; } }
+.nt-block { border: 1px solid var(--border); border-radius: 8px; padding: 6px; min-width: 0; display: flex; flex-direction: column; }
+.nt-block.on { border-color: #8b5cf6; box-shadow: inset 0 0 0 1px #8b5cf6; }
+.nt-head { width: 100%; text-align: left; border: 0; padding: 2px 4px; }
+.nt-head .meta { margin-left: 6px; }
+/* 그림 높이가 달라도 나란한 마디끼리 칸 줄이 맞게 */
+.nt-block .ntgrid { margin-top: auto; }
+.nt-block .measure-compare { flex-wrap: nowrap; gap: 6px; margin-bottom: 4px; }
+.nt-block .measure-compare > div { flex: 1 1 0; }
+.nt-block .ntrow { grid-template-columns: 26px repeat(var(--beats), minmax(0, 1fr)); gap: 4px; }
+.nt-block .ntbeat { gap: 1px; }
+.nt-block .ntbeat .ntcell { min-width: 15px; font-size: .74rem; }
+.nt-block .ntdivs .ntdiv { padding: 2px 0; overflow: hidden; text-overflow: ellipsis; }
+.nt-target { color: #8b5cf6; }
+/* 아래쪽 마디를 고칠 때도 기호 단추가 보이게 */
+@media (min-width: 700px) { .nt-syms.stick { position: sticky; top: -10px; z-index: 4; background: var(--panel); padding: 6px 0; } }
 /* 미리 듣기: 지금 소리 나는 칸 */
 .ntcell[data-now] { box-shadow: inset 0 0 0 2px var(--ok); }
 .ntcell.hit[data-now] { background: var(--ok); border-color: var(--ok); }
@@ -525,3 +546,4 @@ body:has(.chord-dock) [data-bar] { scroll-margin-bottom: 370px; }
 .ens-mic ol { margin: 6px 0; padding-left: 20px; }
 .ens-mic select { max-width: 100%; }
 .ens-mic meter { width: 90px; }
+.nt-multi > .ntrow { margin-top: 6px; }

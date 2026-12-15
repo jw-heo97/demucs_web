@@ -150,6 +150,11 @@ docker compose exec -it agent claude
 구간 이름, 못갖춘마디). 작업 순서는 스킬 [agent/workspace/.claude/skills/drum-score-video](agent/workspace/.claude/skills/drum-score-video/SKILL.md),
 안전장치는 훅([agent/runner.py](agent/runner.py)): score 도구만 허용, 마디 수 검산이 틀리면 저장 거부, 결과 보고 없이 끝내기 거부.
 
+### 여러 마디 한 번에 고치기
+
+편집 칸의 `보기` 로 1·4·8마디를 한 번에 띄운다 (폭에 따라 한 줄에 1·2·4마디, 기기마다 기억). 보라색 테두리가 지금 마디이고
+박자·칸·구간·복사·AI 읽기는 그 마디에만 적용된다. `◀ ▶` 는 묶음째 넘기고, `🥁 미리 듣기` 는 띄운 마디를 이어서 되풀이한다.
+
 ### 드럼 소리로 미리 듣기
 
 편집 칸의 `🥁 미리 듣기` 는 고른 마디를 드럼 소리로 되풀이한다 (100·75·50%). 듣는 동안 칸을 고치면 바로 바뀌고, 칸을 찍거나
