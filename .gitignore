@@ -42,3 +42,6 @@ desktop.ini
 # TypeScript 증분 빌드 캐시
 web/*.tsbuildinfo
 
+
+# 악보 미리 듣기의 드럼 소리 (CC0)
+!web/src/assets/drums/*.flac
