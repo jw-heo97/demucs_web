@@ -47,6 +47,12 @@ export interface RoomMember {
   trim: number;
 }
 
+/** 방장이 정한 음소거·솔로 (트랙 이름: drums, click, trk:…). 모든 기기가 똑같이 듣는다 */
+export interface RoomMix {
+  muted: string[];
+  solo: string[];
+}
+
 export interface RoomState {
   hostName: string;
   hostN: number | null;
@@ -56,6 +62,7 @@ export interface RoomState {
   isHost: boolean;
   members: RoomMember[];
   transport: Transport;
+  mix: RoomMix;
 }
 
 /** 반복 끝에서 다음 예비박까지 쉬는 시간(초) — 혼자 재생할 때(Mixer)와 같다 */

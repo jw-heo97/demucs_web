@@ -20,7 +20,7 @@ const IDLE: Transport = { song: null, pos: 0, rate: 1, loop: null, count: 4, pla
 
 /**
  * 합주 — 여러 기기가 같은 곡을 같은 순간에 재생한다 (한 방에서 각자 이어폰).
- * 방은 하나. 연 사람만 곡·재생·이동·속도·반복을 조작하고, 음소거·볼륨은 각자다.
+ * 방은 하나. 연 사람만 곡·재생·이동·속도·반복·음소거·솔로를 정하고, 볼륨만 각자다.
  */
 export function EnsembleTab({
   jobs,
@@ -83,6 +83,13 @@ export function EnsembleTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [t?.rate, playing, setRate]);
   useEffect(() => setLoop(t?.loop ?? null), [t?.loop?.start, t?.loop?.end, setLoop]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 음소거·솔로는 방의 것을 그대로 쓴다 (곡이 바뀌어 트랙을 새로 불러와도 다시 맞춘다)
+  const mix = inRoom ? room!.mix : null;
+  const { setMix, tracks } = engine;
+  useEffect(() => {
+    if (mix) setMix(mix.muted, mix.solo);
+  }, [mix, tracks, setMix]);
 
   // 다른 사람이 볼 내 상태. 시계가 흔들릴 때마다 보내지 않게 왕복 시간은 20ms 단위로
   const [rtt, setRtt] = useState(0);
@@ -185,6 +192,10 @@ export function EnsembleTab({
     if (cur.loop && p >= cur.loop.end) return r.set({ ...cur, play: playFrom(cur, cur.loop.start, cur.count) });
     r.set({ ...cur, play: playFrom(cur, p, 0) });
   };
+  const flip = (which: "muted" | "solo", i: number) => {
+    const key = tracks[i]?.key;
+    if (host && mix && key) r.flipMix(which, key, !mix[which].includes(key));
+  };
   // 화면(PlayView·Mixer)이 쓰는 엔진: 소리는 그대로, 조작만 방으로 보낸다
   const serverNow = clock.now() ?? 0;
   const shared: typeof engine = {
@@ -193,6 +204,8 @@ export function EnsembleTab({
     // 재생 중에 옮기면 모두에게 닿을 때까지 잠깐 옛 자리가 들린다 — 화면은 옮긴 자리를 먼저 보여 준다
     time: t?.play && !t.play.clicks && t.play.at > serverNow ? t.play.pos : engine.time,
     seek: moveTo,
+    toggleMute: (i) => flip("muted", i),
+    toggleSolo: (i) => flip("solo", i),
     setRate: (v) => {
       if (host) change({ rate: typeof v === "function" ? v(cur.rate) : v });
     },
@@ -332,8 +345,8 @@ export function EnsembleTab({
         ) : (
           <>
             <div className="meta">
-              여러 기기가 같은 곡을 같은 순간에 재생합니다. 각자 이어폰으로 들으며 같이 연주하세요. 곡·재생·속도·반복은 방을 연 사람이
-              정하고, 음소거와 볼륨은 각자 조절합니다.
+              여러 기기가 같은 곡을 같은 순간에 재생합니다. 각자 이어폰으로 들으며 같이 연주하세요. 곡·재생·속도·반복·음소거·솔로는 방을 연
+              사람이 정하고, 볼륨만 각자 조절합니다.
             </div>
             <div className="actions">
               <button

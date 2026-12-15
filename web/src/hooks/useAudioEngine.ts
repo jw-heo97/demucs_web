@@ -567,6 +567,12 @@ export function useAudioEngine(job: Job | null, opts: EngineOptions = {}) {
   }, []);
 
   const toggleMute = (i: number) => setMuted((m) => m.map((v2, k) => (k === i ? !v2 : v2)));
+  /** 음소거·솔로를 트랙 이름으로 통째로 정한다 (합주: 방장과 똑같이) */
+  const setMix = useCallback((mutedKeys: string[], soloKeys: string[]) => {
+    const ts = mixStateRef.current.tracks;
+    setMuted(ts.map((t) => mutedKeys.includes(t.key)));
+    setSolo(ts.map((t) => soloKeys.includes(t.key)));
+  }, []);
   const toggleSolo = (i: number) => setSolo((s) => s.map((v2, k) => (k === i ? !v2 : v2)));
   const setVolume = (i: number, v2: number) => setVol((a) => a.map((x, k) => (k === i ? v2 : x)));
 
@@ -612,6 +618,7 @@ export function useAudioEngine(job: Job | null, opts: EngineOptions = {}) {
     setLoopEnd,
     toggleMute,
     toggleSolo,
+    setMix,
     setVolume,
     audibleIndexes,
     mixOf,

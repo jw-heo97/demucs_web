@@ -26,7 +26,7 @@ export interface MixerControl {
 
 /** 합주 중에는 ▶·멈춤을 여기서 바로 하지 않고 방으로 보낸다 — 방의 상태가 돌아오면 모든 기기가 같이 움직인다 */
 export interface Conduct {
-  /** 방을 연 사람인가. 아니면 조작 버튼을 막는다 (음소거·볼륨은 각자) */
+  /** 방을 연 사람인가. 아니면 조작 버튼을 막는다 (볼륨만 각자) */
   canControl: boolean;
   onPlay: (opts: { force?: boolean; from?: number; loop?: Region | null }) => void;
 }
@@ -776,10 +776,11 @@ export function Mixer({ engine, bars, jobId, onChanged, showRate, loopButton, co
             <button
               className={`ghost${muted[i] ? " on" : ""}`}
               onClick={() => engine.toggleMute(i)}
+              disabled={locked}
             >
               음소거
             </button>
-            <button className={`ghost${solo[i] ? " on" : ""}`} onClick={() => engine.toggleSolo(i)}>
+            <button className={`ghost${solo[i] ? " on" : ""}`} onClick={() => engine.toggleSolo(i)} disabled={locked}>
               솔로
             </button>
           </span>
