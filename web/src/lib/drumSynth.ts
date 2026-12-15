@@ -1,6 +1,6 @@
 /**
- * 악보 편집에서 미리 듣는 드럼 소리. 녹음된 소리를 쓰지 않고 여기서 만든다 (받을 것도, 저작권도 없다).
- * 악기마다 한 번 계산해 버퍼로 들고 있다가 예약해서 튼다.
+ * 악보 편집에서 미리 듣는 드럼 소리. 실제 드럼 녹음(CC0, assets/drums)을 쓰고, 아직 못 받았거나
+ * 못 풀면 여기서 계산해 만든 소리를 쓴다. 둘 다 버퍼로 들고 있다가 예약해서 튼다.
  */
 import { metroOut } from "./audioCtx";
 import { FEET, beatTicks, measureTicks, stepTicks, type Lane, type NMeasure } from "./notation";
@@ -112,6 +112,56 @@ function bufferOf(ctx: BaseAudioContext, kind: Kind): AudioBuffer {
   return b;
 }
 
+// ---------------- 녹음된 소리 ----------------
+
+const FILES = import.meta.glob("../assets/drums/*.flac", { eager: true, query: "?url", import: "default" }) as Record<string, string>;
+
+/** 악기 → 녹음 (g 여리게, a 세게 — 없으면 보통 녹음을 크기만 바꿔 쓴다). rate 는 음높이 */
+const RECORDED: Record<Kind, { x: string; g?: string; a?: string; rate?: number }> = {
+  bd: { x: "kick", g: "kick_g" },
+  sn: { x: "snare", g: "snare_g", a: "snare_a" },
+  rim: { x: "rim" },
+  t1: { x: "tom_hi" },
+  // 녹음에 탐이 둘뿐이라 가운데 탐은 높은 탐을 낮춰 쓴다
+  t2: { x: "tom_hi", rate: 0.8 },
+  ft: { x: "tom_lo" },
+  hh: { x: "hat", g: "hat_g", a: "hat_a" },
+  hho: { x: "hat_open" },
+  hhp: { x: "hat_foot" },
+  cr: { x: "crash" },
+  cr2: { x: "crash2", rate: 1.12 },
+  spl: { x: "splash" },
+  chn: { x: "china" },
+  rd: { x: "ride" },
+  rb: { x: "bell" },
+  cb: { x: "cowbell" },
+};
+
+const recorded = new Map<string, AudioBuffer>();
+let loading: Promise<void> | null = null;
+
+/** 녹음을 받아 푼다 (약 1MB, 한 번). 실패한 것은 다음에 부를 때 다시 받는다 */
+export function loadDrums(): Promise<void> {
+  if (loading) return loading;
+  // 풀기만 하는 컨텍스트 — 화면을 누르기 전에도 되고, 버퍼는 어느 컨텍스트에서나 쓸 수 있다
+  const ctx = new OfflineAudioContext(1, 1, 44100);
+  loading = Promise.all(
+    Object.entries(FILES).map(async ([path, url]) => {
+      const name = path.split("/").pop()!.replace(".flac", "");
+      if (recorded.has(name)) return;
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`${name}: ${r.status}`);
+      recorded.set(name, await ctx.decodeAudioData(await r.arrayBuffer()));
+    }),
+  ).then(
+    () => undefined,
+    () => {
+      loading = null; // 못 받은 악기는 만든 소리로 — 다음에 다시 시도
+    },
+  );
+  return loading;
+}
+
 /** 첫 소리가 늦지 않게 미리 만들어 둔다 */
 export const warmDrums = (ctx: BaseAudioContext) => (Object.keys(SPEC) as Kind[]).forEach((k) => bufferOf(ctx, k));
 
@@ -128,9 +178,13 @@ export class DrumKit {
 
   private hit(kind: Kind, when: number, vel: number) {
     const s = this.ctx.createBufferSource();
-    s.buffer = bufferOf(this.ctx, kind);
+    const r = RECORDED[kind];
+    const rec = recorded.get((vel < 0.4 ? r.g : vel > 0.9 ? r.a : undefined) ?? r.x);
+    s.buffer = rec ?? bufferOf(this.ctx, kind);
+    if (rec && r.rate) s.playbackRate.value = r.rate;
     const g = this.ctx.createGain();
-    g.gain.value = vel;
+    // 녹음은 꼭대기를 낮게 맞춰 두어 만든 소리보다 작다
+    g.gain.value = rec ? vel * 1.3 : vel;
     s.connect(g).connect(this.out);
     s.start(when);
     if (kind === "hh" || kind === "hho" || kind === "hhp") {

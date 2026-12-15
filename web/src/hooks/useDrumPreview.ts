@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { audioCtx } from "../lib/audioCtx";
-import { DrumKit, hitsOf, warmDrums } from "../lib/drumSynth";
+import { DrumKit, hitsOf, loadDrums, warmDrums } from "../lib/drumSynth";
 import { TPQ, measureTicks, type Lane, type NMeasure } from "../lib/notation";
 import { joinEngines, type useAudioEngine } from "./useAudioEngine";
 
@@ -17,6 +17,8 @@ export function useDrumPreview(opts: {
   /** 되풀이할 마디들과 마디마다의 ♩ 빠르기 */
   measures: NMeasure[];
   bpm: (i: number) => number;
+  /** 편집 중인가 — 이때 드럼 소리를 받아 둔다 */
+  active: boolean;
   /** 빠르기 배수 (0.5 = 절반) */
   speed: number;
   /** 곡과 같이: 재생 엔진과 마디마다의 곡 위치(초) */
@@ -227,6 +229,9 @@ export function useDrumPreview(opts: {
   }, [startSong]);
 
   useEffect(() => () => stopRef.current?.(), []);
+  useEffect(() => {
+    if (opts.active) void loadDrums();
+  }, [opts.active]);
 
   /** 칸 하나만 들어 보기 */
   const single = useRef<DrumKit | null>(null);

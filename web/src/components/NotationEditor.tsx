@@ -315,6 +315,7 @@ export function NotationEditor({
   const preview = useDrumPreview({
     measures: sel && nt ? nt.measures.slice(hearFrom - 1, hearTo) : [],
     bpm: (i) => (bars[hearFrom - 1 + i]?.bpm || map?.bpm || nt?.tempo || 120),
+    active: editing,
     speed,
     song: song && bars[hearTo - 1] ? { engine, startOf: (i) => bars[Math.min(bars.length, hearFrom + i) - 1].start } : null,
     releaseRate: engine.setRate,
